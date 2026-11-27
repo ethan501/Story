@@ -75,7 +75,7 @@ export class Game {
     if (!high) { this.npcs.maxCiv = 22; }
     this.maxTraffic = high ? 26 : 16;
 
-    this.time = 0; this.clock = 17.2; this.money = 250;
+    this.time = 0; this.clock = 15.5; this.money = 250;
     this.stats = { kills: 0, shots: 0, missions: 0, packages: 0, stunts: 0, helis: 0 };
     this.nightFactor = 0;
     this.paused = true; this.started = false;
@@ -155,11 +155,11 @@ export class Game {
     const sx = Math.round(px / snap) * snap, sz = Math.round(pz / snap) * snap;
     this.sun.position.set(sx + lightDir.x * 200, lightDir.y * 200, sz + lightDir.z * 200);
     this.sun.target.position.set(sx, 0, sz);
-    this.sun.intensity = sh > -0.05 ? 0.2 + day * 2.1 : 0.35;
+    this.sun.intensity = sh > -0.05 ? 0.25 + day * 2.0 : 0.5;
     this.sun.color.copy(C('#9fb4ff').lerp(C('#fff3e0'), day).lerp(C('#ffb070'), sunset * 0.6));
-    this.hemi.intensity = 0.35 + day * 0.65;
-    this.hemi.color.copy(C('#4a5a8a').lerp(C('#cfe6ff'), day));
-    this.hemi.groundColor.copy(C('#1a1820').lerp(C('#5a5040'), day));
+    this.hemi.intensity = 0.75 + day * 0.25;
+    this.hemi.color.copy(C('#5a6fa8').lerp(C('#cfe6ff'), day));
+    this.hemi.groundColor.copy(C('#2e2a36').lerp(C('#5a5040'), day));
     this.world.setNight(night);
     this.headlightMat.opacity = night * 0.55;
     this.sky.position.copy(this.camera.position);
@@ -264,9 +264,12 @@ export class Game {
     $('quality').value = this.quality;
     $('quality').onchange = (e) => { try { localStorage.setItem('solanoHeat.quality', e.target.value); } catch (er) { /* ignore */ } $('qnote').style.display = 'block'; };
     $('btnTime').onclick = () => { this.clock = (this.clock + 6) % 24; };
-    $('game').addEventListener('click', () => { if (this.started && !this.paused && !this.input.locked) this.input.lock(); });
+    $('game').addEventListener('click', () => { if (this.started && !this.paused && !this.input.locked && !this.input.lockFailed) this.input.lock(); });
     document.addEventListener('pointerlockchange', () => {
       if (!document.pointerLockElement && this.started && !this.paused && !this.input.isTouch && !this.hud.mapOpen && !this.hud.shopOpen) this.setPaused(true);
+    });
+    document.addEventListener('pointerlockerror', () => {
+      if (this.started && !this.input.isTouch) this.hud.help('Mouse capture is blocked here, so <b>hold a mouse button and drag</b> to look around.', 6);
     });
     $('mapclose').onclick = () => this.hud.toggleMap(false);
   }

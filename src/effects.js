@@ -61,9 +61,11 @@ export class Effects {
   constructor(scene, glowTex) {
     this.scene = scene;
     const sphere = new THREE.IcosahedronGeometry(0.5, 0);
+    const smooth = new THREE.IcosahedronGeometry(0.5, 2);
     this.add = new Pool(scene, 500, sphere, new THREE.MeshBasicMaterial({ blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, opacity: 0.95 }));
     this.norm = new Pool(scene, 700, sphere, new THREE.MeshLambertMaterial({ transparent: true, opacity: 0.75, depthWrite: false }));
     this.solid = new Pool(scene, 300, new THREE.BoxGeometry(0.5, 0.5, 0.5), new THREE.MeshLambertMaterial({}));
+    this.big = new Pool(scene, 24, smooth, new THREE.MeshBasicMaterial({ blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, opacity: 0.55 }));
     // tracers
     this.tMax = 64;
     const tg = new THREE.BufferGeometry();
@@ -122,7 +124,8 @@ export class Effects {
     for (let i = 0; i < 6; i++) this.add.spawn(x, y, z, rand(-1.5, 1.5), rand(2, 4), rand(-1.5, 1.5), 0.6, 0.15, 0, 9, '#4dff88');
   }
   explosion(x, y, z, r = 6) {
-    this.add.spawn(x, y, z, 0, 0, 0, 0.35, r * 0.6, r * 1.4, 0, '#fff2c0');
+    this.big.spawn(x, y, z, 0, 0, 0, 0.3, r * 0.5, r * 1.2, 0, '#ffb35a');
+    this.big.spawn(x, y + 0.5, z, 0, 2, 0, 0.5, r * 0.3, r * 0.9, 0, '#ff6a1a');
     for (let i = 0; i < 40; i++) {
       this.add.spawn(x, y, z, rand(-1, 1) * r * 2, rand(0, 1.5) * r * 1.5, rand(-1, 1) * r * 2, rand(0.5, 1.1), rand(0.8, 1.6), 1.5, 2, Math.random() < 0.5 ? '#ff6a00' : '#ffc23a', 3);
     }
@@ -137,7 +140,7 @@ export class Effects {
     this.lightT = 0.6;
   }
   update(dt) {
-    this.add.update(dt); this.norm.update(dt); this.solid.update(dt);
+    this.add.update(dt); this.norm.update(dt); this.solid.update(dt); this.big.update(dt);
     let dirty = false;
     for (let i = 0; i < this.tMax; i++) {
       if (this.tLife[i] <= 0) continue;

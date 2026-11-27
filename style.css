@@ -122,7 +122,7 @@ canvas#game { position: absolute; inset: 0; width: 100%; height: 100%; display: 
 
 /* touch */
 #touch { position: absolute; inset: 0; pointer-events: none; z-index: 4; }
-#touch .tbtn { pointer-events: auto; position: absolute; width: 74px; height: 74px; border-radius: 50%; background: rgba(255,255,255,0.12); border: 2px solid rgba(255,255,255,0.35); display: flex; align-items: center; justify-content: center; text-align: center; font-weight: 800; font-size: 13px; line-height: 1.1; color: #fff; text-shadow: 1px 1px 0 #000; }
+#touch .tbtn { pointer-events: auto; position: absolute; flex-direction: column; width: 74px; height: 74px; border-radius: 50%; background: rgba(255,255,255,0.12); border: 2px solid rgba(255,255,255,0.35); display: flex; align-items: center; justify-content: center; text-align: center; font-weight: 800; font-size: 13px; line-height: 1.1; color: #fff; text-shadow: 1px 1px 0 #000; }
 #touch .tbtn.small { width: 56px; height: 56px; font-size: 11px; }
 #touch .tbtn.on { background: rgba(255,46,136,0.45); }
 #touch .tbtn small { font-size: 9px; opacity: 0.8; }
@@ -144,4 +144,40 @@ canvas#game { position: absolute; inset: 0; width: 100%; height: 100%; display: 
   #district { bottom: auto; top: 230px; font-size: 18px; }
   .controls { font-size: 11px; }
   .btn { font-size: 15px; padding: 10px 24px; }
+}
+
+#rotate { display: none; position: absolute; inset: 0; z-index: 60; background: rgba(5,8,15,0.94); flex-direction: column; align-items: center; justify-content: center; gap: 14px; text-align: center; padding: 24px; }
+#rotate div { font-size: 64px; animation: spin 2.4s ease-in-out infinite; }
+#rotate p { font-size: 18px; max-width: 280px; }
+@media (orientation: portrait) and (pointer: coarse) {
+  #rotate:not(.dismissed) { display: flex; }
+}
+
+.b-fire { right: 18px; bottom: 120px; width: 84px !important; height: 84px !important; }
+.b-aim { right: 112px; bottom: 150px; }
+.b-jump { right: 112px; bottom: 70px; }
+.b-enter { right: 18px; bottom: 220px; }
+.b-wpn { right: 112px; bottom: 230px; }
+.b-run { right: 200px; bottom: 70px; }
+.b-job { right: 200px; bottom: 150px; }
+.b-map { left: 12px; top: 12px; }
+.b-pause { left: 76px; top: 12px; }
+.b-radio { left: 140px; top: 12px; }
+@media (max-height: 520px) {
+  #touch .tbtn { width: 56px; height: 56px; font-size: 11px; }
+  #touch .tbtn.small { width: 46px; height: 46px; font-size: 10px; }
+  .b-fire { right: 14px; bottom: 16px; width: 70px !important; height: 70px !important; }
+  .b-jump { right: 92px; bottom: 10px; }
+  .b-aim { right: 92px; bottom: 74px; }
+  .b-enter { right: 14px; bottom: 96px; }
+  .b-wpn { right: 156px; bottom: 10px; }
+  .b-run { right: 160px; bottom: 74px; }
+  .b-job { right: 214px; bottom: 14px; }
+  .b-map { left: 8px; top: 8px; } .b-pause { left: 60px; top: 8px; } .b-radio { left: 112px; top: 8px; }
+  #help { top: 62px; }
+  #popup { top: auto; bottom: 170px; right: 14px; }
+  #district { top: auto; bottom: 200px; right: 14px; font-size: 16px; }
+  #speedo { top: 140px; }
+  #objective { bottom: 64px; max-width: 50%; }
+  #subtitle { bottom: 92px; max-width: 55%; }
 }

@@ -764,7 +764,7 @@ export class World {
     this.lampHeads = new THREE.InstancedMesh(headGeo, this.lampHeadMat, lN);
     const glowTex = makeGlowTexture();
     this.glowTex = glowTex;
-    const poolGeo = new THREE.PlaneGeometry(9, 9); poolGeo.rotateX(-Math.PI / 2);
+    const poolGeo = new THREE.PlaneGeometry(12, 12); poolGeo.rotateX(-Math.PI / 2);
     this.lightPoolMat = new THREE.MeshBasicMaterial({ map: glowTex, color: '#ffcf8a', transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false });
     this.lightPools = new THREE.InstancedMesh(poolGeo, this.lightPoolMat, lN);
     this.lamps.forEach((l, i) => {
@@ -805,7 +805,7 @@ export class World {
   setNight(f) {
     // f: 0 day .. 1 full night
     this.buildingMat.emissiveIntensity = f * 1.1;
-    this.lightPoolMat.opacity = f * 0.55;
+    this.lightPoolMat.opacity = f * 0.9;
     this.lampHeadMat.color.setRGB(0.45 + f * 0.55, 0.45 + f * 0.4, 0.45 + f * 0.15);
     const n = 0.55 + f * 0.6;
     this.neonMat.color.setRGB(n, n, n);

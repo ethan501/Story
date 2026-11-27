@@ -29,35 +29,67 @@ export function randomLook() {
   return { skin: pick(SKIN), hair: pick(HAIR), shirt: pick(SHIRT), pants: pick(PANTS), shoes: pick(['#222', '#eee', '#5a3a28']) };
 }
 
+const VC_MAT = new THREE.MeshLambertMaterial({ vertexColors: true });
+const _c = new THREE.Color();
+// clone a geometry, offset it and paint it a flat vertex colour
+function part(geo, color, x = 0, y = 0, z = 0) {
+  const g = geo.clone();
+  g.translate(x, y, z);
+  _c.set(color);
+  const n = g.attributes.position.count;
+  const cols = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) { cols[i * 3] = _c.r; cols[i * 3 + 1] = _c.g; cols[i * 3 + 2] = _c.b; }
+  g.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+  return g;
+}
+function mergeParts(list) {
+  let total = 0, idx = 0;
+  for (const g of list) { total += g.attributes.position.count; idx += g.index.count; }
+  const pos = new Float32Array(total * 3), nor = new Float32Array(total * 3), col = new Float32Array(total * 3);
+  const index = new Uint16Array(idx);
+  let vo = 0, io = 0;
+  for (const g of list) {
+    pos.set(g.attributes.position.array, vo * 3);
+    nor.set(g.attributes.normal.array, vo * 3);
+    col.set(g.attributes.color.array, vo * 3);
+    const ia = g.index.array;
+    for (let i = 0; i < ia.length; i++) index[io + i] = ia[i] + vo;
+    vo += g.attributes.position.count; io += ia.length;
+  }
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  out.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  out.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  out.setIndex(new THREE.BufferAttribute(index, 1));
+  out.computeBoundingSphere();
+  return out;
+}
+function vcMesh(geo) { const m = new THREE.Mesh(geo, VC_MAT); m.castShadow = true; return m; }
+
 export function createHuman(look = randomLook()) {
   const root = new THREE.Group();
   const body = new THREE.Group(); // tilts when dead
   root.add(body);
-  const add = (geo, color, parent, x, y, z) => {
-    const m = new THREE.Mesh(geo, mat(color));
-    m.position.set(x, y, z);
-    m.castShadow = true;
-    parent.add(m);
-    return m;
-  };
-  const torso = add(G.torso, look.shirt, body, 0, 0.8, 0);
-  if (look.vest) add(G.vest, look.vest, torso, 0, 0.05, 0);
+  // torso (+vest) as one mesh
+  const torsoParts = [part(G.torso, look.shirt)];
+  if (look.vest) torsoParts.push(part(G.vest, look.vest, 0, 0.05, 0));
+  const torso = vcMesh(mergeParts(torsoParts));
+  torso.position.set(0, 0.8, 0);
+  body.add(torso);
   const headPivot = new THREE.Group(); headPivot.position.set(0, 1.42, 0); body.add(headPivot);
-  add(G.head, look.skin, headPivot, 0, 0, 0);
-  if (look.cap) add(G.cap, look.cap, headPivot, 0, 0, 0);
-  else add(G.hair, look.hair, headPivot, 0, 0, 0);
-  const mkLimb = (geo, color, x, y) => {
+  headPivot.add(vcMesh(mergeParts([part(G.head, look.skin), look.cap ? part(G.cap, look.cap) : part(G.hair, look.hair)])));
+  const mkLimb = (geos, x, y) => {
     const pivot = new THREE.Group(); pivot.position.set(x, y, 0); body.add(pivot);
-    add(geo, color, pivot, 0, 0, 0);
+    pivot.add(vcMesh(mergeParts(geos)));
     return pivot;
   };
-  const armL = mkLimb(G.arm, look.sleeves || look.skin, 0.32, 1.38);
-  const armR = mkLimb(G.arm, look.sleeves || look.skin, -0.32, 1.38);
-  const legL = mkLimb(G.leg, look.pants, 0.12, 0.8);
-  const legR = mkLimb(G.leg, look.pants, -0.12, 0.8);
-  add(G.shoe, look.shoes || '#222', legL, 0, 0, 0);
-  add(G.shoe, look.shoes || '#222', legR, 0, 0, 0);
-  const gun = add(G.gun, '#222', armR, 0, 0, 0);
+  const sleeve = look.sleeves || look.skin;
+  const armL = mkLimb([part(G.arm, sleeve)], 0.32, 1.38);
+  const armR = mkLimb([part(G.arm, sleeve)], -0.32, 1.38);
+  const legL = mkLimb([part(G.leg, look.pants), part(G.shoe, look.shoes || '#222')], 0.12, 0.8);
+  const legR = mkLimb([part(G.leg, look.pants), part(G.shoe, look.shoes || '#222')], -0.12, 0.8);
+  const gun = new THREE.Mesh(G.gun, mat('#222'));
+  armR.add(gun);
   gun.visible = false;
   return { root, body, torso, headPivot, armL, armR, legL, legR, gun, phase: Math.random() * 6, look };
 }

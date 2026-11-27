@@ -117,19 +117,53 @@ export function createCarModel(type, color) {
   const wz = L / 2 - (type === 'truck' ? 1.2 : 0.85);
   const positions = [[W / 2 - 0.1, wz, true], [-W / 2 + 0.1, wz, true], [W / 2 - 0.1, -wz, false], [-W / 2 + 0.1, -wz, false]];
   if (type === 'truck') positions.push([W / 2 - 0.1, -wz + 1.0, false], [-W / 2 + 0.1, -wz + 1.0, false]);
+  mergeByMaterial(body, parts);
   for (const [x, z, front] of positions) {
     const pivot = new THREE.Group();
     pivot.position.set(x, 0.36, z);
     const wheel = new THREE.Group();
     const t = new THREE.Mesh(wheelGeo, M.tire); t.castShadow = true;
-    const r = new THREE.Mesh(rimGeo, M.rim);
-    wheel.add(t, r);
+    wheel.add(t);
     pivot.add(wheel);
     g.add(pivot);
     parts.wheels.push(wheel);
     if (front) parts.frontPivots.push(pivot);
   }
   return { group: g, parts };
+}
+
+// Merge the static meshes of a car body into one mesh per material (far fewer draw calls).
+function mergeByMaterial(body, parts) {
+  const keep = new Set(parts.tails);
+  const groups = new Map();
+  body.updateMatrixWorld(true);
+  for (const m of [...body.children]) {
+    if (!m.isMesh || keep.has(m)) continue;
+    const key = m.material;
+    if (!groups.has(key)) groups.set(key, []);
+    const g = m.geometry.clone();
+    m.updateMatrix();
+    g.applyMatrix4(m.matrix);
+    groups.get(key).push(g.index ? g.toNonIndexed() : g);
+    body.remove(m);
+  }
+  const isPaint = new Set(parts.paintMeshes.map((m) => m.material));
+  parts.paintMeshes = [];
+  for (const [material, geos] of groups) {
+    let n = 0;
+    for (const g of geos) n += g.attributes.position.count;
+    const pos = new Float32Array(n * 3), nor = new Float32Array(n * 3);
+    let o = 0;
+    for (const g of geos) { pos.set(g.attributes.position.array, o * 3); nor.set(g.attributes.normal.array, o * 3); o += g.attributes.position.count; }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+    geo.computeBoundingSphere();
+    const mesh = new THREE.Mesh(geo, material);
+    mesh.castShadow = true;
+    body.add(mesh);
+    if (isPaint.has(material)) parts.paintMeshes.push(mesh);
+  }
 }
 
 let nextId = 1;

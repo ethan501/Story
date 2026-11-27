@@ -22,7 +22,10 @@ export class Input {
     addEventListener('blur', () => { this.keys.clear(); this.mouse = [false, false, false]; });
     addEventListener('mousemove', (e) => {
       // Chrome sometimes reports huge bogus deltas right after pointer lock / recentering: drop them.
-      if (this.locked && Math.abs(e.movementX) < 200 && Math.abs(e.movementY) < 200) { this.dx += e.movementX; this.dy += e.movementY; }
+      if (Math.abs(e.movementX) >= 200 || Math.abs(e.movementY) >= 200) return;
+      if (this.locked) { this.dx += e.movementX; this.dy += e.movementY; }
+      // fallback when pointer lock is unavailable: drag with any button to look around
+      else if (this.lockFailed && (this.mouse[0] || this.mouse[1] || this.mouse[2])) { this.dx += e.movementX * 1.5; this.dy += e.movementY * 1.5; }
     });
     canvas.addEventListener('mousedown', (e) => {
       this.mouse[e.button] = true; this.clicked[e.button] = true;
@@ -32,11 +35,16 @@ export class Input {
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     document.addEventListener('pointerlockchange', () => {
       this.locked = document.pointerLockElement === canvas;
+      if (this.locked) this.lockFailed = false;
     });
+    document.addEventListener('pointerlockerror', () => { this.lockFailed = true; });
   }
   lock() {
     if (this.isTouch) return;
-    try { const p = this.canvas.requestPointerLock(); if (p && p.catch) p.catch(() => {}); } catch (e) { /* ignore */ }
+    try {
+      const p = this.canvas.requestPointerLock();
+      if (p && p.catch) p.catch(() => { this.lockFailed = true; });
+    } catch (e) { this.lockFailed = true; }
   }
   down(code) { return this.keys.has(code) || this.virtual.has(code); }
   hit(code) { return this.pressed.has(code) || this.virtualPressed.has(code); }
@@ -68,16 +76,16 @@ export function setupTouch(input, root) {
   el.id = 'touch';
   el.innerHTML = `
     <div id="joyBase"><div id="joyKnob"></div></div>
-    <div class="tbtn" data-code="Fire" style="right:18px;bottom:120px;width:84px;height:84px">FIRE</div>
-    <div class="tbtn" data-code="Aim" style="right:112px;bottom:150px">AIM</div>
-    <div class="tbtn" data-code="Space" style="right:112px;bottom:70px">JUMP<br><small>/BRAKE</small></div>
-    <div class="tbtn" data-code="KeyF" style="right:18px;bottom:220px">ENTER<br><small>EXIT</small></div>
-    <div class="tbtn" data-code="KeyE" style="right:112px;bottom:230px">WPN</div>
-    <div class="tbtn small" data-code="ShiftLeft" style="right:200px;bottom:70px">RUN</div>
-    <div class="tbtn small" data-code="KeyT" style="right:200px;bottom:150px">JOB</div>
-    <div class="tbtn small" data-code="KeyM" style="left:12px;top:12px">MAP</div>
-    <div class="tbtn small" data-code="Escape" style="left:76px;top:12px">II</div>
-    <div class="tbtn small" data-code="KeyR" style="left:140px;top:12px">RADIO</div>
+    <div class="tbtn b-fire" data-code="Fire">FIRE</div>
+    <div class="tbtn b-aim" data-code="Aim">AIM</div>
+    <div class="tbtn b-jump" data-code="Space">JUMP<br><small>BRAKE</small></div>
+    <div class="tbtn b-enter" data-code="KeyF">ENTER<br><small>EXIT</small></div>
+    <div class="tbtn b-wpn" data-code="KeyE">WPN</div>
+    <div class="tbtn small b-run" data-code="ShiftLeft">RUN</div>
+    <div class="tbtn small b-job" data-code="KeyT">JOB</div>
+    <div class="tbtn small b-map" data-code="KeyM">MAP</div>
+    <div class="tbtn small b-pause" data-code="Escape">II</div>
+    <div class="tbtn small b-radio" data-code="KeyR">RADIO</div>
   `;
   root.appendChild(el);
   const base = el.querySelector('#joyBase'), knob = el.querySelector('#joyKnob');
