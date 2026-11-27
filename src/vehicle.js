@@ -353,9 +353,9 @@ export class Vehicle {
     return maxImpact;
   }
 
-  onImpact(imp) {
+  onImpact(imp, scale = 1) {
     const now = this.game.time;
-    this.damage(imp * imp * 1.1);
+    this.damage(imp * imp * 0.4 * scale);
     if (now - this.lastCrash > 0.25) {
       this.lastCrash = now;
       this.game.audio && this.game.audio.crash(Math.min(1, imp / 25), this);
@@ -402,8 +402,10 @@ export function collideVehicles(list, game) {
             B.spin -= ((b.oz * nx - b.ox * nz) * jImp) / mB * 0.05;
             const imp = -rel;
             if (imp > 3) {
-              A.onImpact(imp * Math.sqrt(mB / mA) * 0.8);
-              B.onImpact(imp * Math.sqrt(mA / mB) * 0.8);
+              const involvesPlayer = A.driver === 'player' || B.driver === 'player';
+              const sc = involvesPlayer ? 1 : 0.4;
+              A.onImpact(imp * Math.sqrt(mB / mA) * 0.8, sc);
+              B.onImpact(imp * Math.sqrt(mA / mB) * 0.8, sc);
               if (A.driver === 'player' || B.driver === 'player') {
                 const other = A.driver === 'player' ? B : A;
                 other.lastAttacker = 'player';

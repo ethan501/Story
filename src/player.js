@@ -259,7 +259,7 @@ export class Player {
         continue;
       }
       const s = v.speed;
-      if (s > 6 && v.driver !== null) {
+      if (s > 6 && v.driver !== null && this.knocked <= 0) {
         this.damage(s * 2.5, v.driver === 'player' ? null : v.driver);
         this.vx = v.vx * 0.8; this.vz = v.vz * 0.8; this.vy = 3 + s * 0.15; this.knocked = 1.2;
         g.audio.thud(this);

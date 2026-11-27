@@ -205,7 +205,7 @@ export class Police {
         target: () => {
           if (this.level === 0) return null;
           const pl = g.player;
-          if (this.seen) return pl.vehicle ? { x: pl.vehicle.x, z: pl.vehicle.z, vx: pl.vehicle.vx, vz: pl.vehicle.vz, y: pl.vehicle.y } : { x: pl.x, z: pl.z, vx: pl.vx, vz: pl.vz, y: pl.y };
+          if (this.seen) return pl.vehicle ? { x: pl.vehicle.x, z: pl.vehicle.z, vx: pl.vehicle.vx, vz: pl.vehicle.vz, y: pl.vehicle.y, veh: true } : { x: pl.x, z: pl.z, vx: pl.vx, vz: pl.vz, y: pl.y };
           return { x: this.lastSeen.x, z: this.lastSeen.z };
         },
       });
@@ -290,7 +290,7 @@ export class Police {
     // released police cars: just drive off / despawn when far
     for (const v of g.vehicles) {
       if (v.policeRelease && v.ai && v.ai.kind === 'police') {
-        v.ai.getTarget = () => ({ x: v.x + Math.sin(v.h) * 50, z: v.z + Math.cos(v.h) * 50 });
+        v.ai.getTarget = () => ({ x: g.player.x, z: g.player.z });
         v.ai.mode = 'flee';
         v.sirenOn = false;
       }

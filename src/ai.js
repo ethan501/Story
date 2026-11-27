@@ -173,6 +173,7 @@ export class NavAI extends DriverBase {
     this.avoid = opts.avoid !== false;
     this.wp = null; this.wpT = 0;
     this.arriveDist = opts.arriveDist || 6;
+    this.stopAtTarget = !!opts.stopAtTarget;
   }
   roadInfo(x, z) {
     const fi = (x + HALF) / CELL, fj = (z + HALF) / CELL;
@@ -227,10 +228,15 @@ export class NavAI extends DriverBase {
     let desired = v.spec.maxSpeed * this.speedF;
     const direct = this.mode !== 'flee' && d < 45 && game.world.lineOfSight(v.x, v.y + 1, v.z, tgt.x, (tgt.y || 0) + 1, tgt.z);
     if (direct) {
-      const lead = this.ram ? Math.min(1.2, d / 25) : 0;
+      const lead = this.ram && tgt.veh ? Math.min(1.2, d / 25) : 0;
       tx = tgt.x + (tgt.vx || 0) * lead; tz = tgt.z + (tgt.vz || 0) * lead;
-      if (this.mode === 'goto' && d < 25) desired = Math.max(4, d * 0.8);
-      if (!this.ram && this.mode === 'chase' && d < 12) desired = Math.max(0, (d - 7) * 2);
+      const ramming = this.ram && tgt.veh;
+      if (this.mode === 'chase' && !ramming) {
+        // approach at a speed we can still stop from
+        const stopD = 9;
+        desired = Math.min(desired, Math.sqrt(Math.max(0, 2 * v.spec.brake * 0.5 * (d - stopD))));
+      }
+      if (this.stopAtTarget && d < 30) desired = Math.min(desired, Math.max(3, d * 0.6));
       this.wp = null;
     } else {
       this.wpT -= dt;

@@ -271,10 +271,12 @@ class NightRace extends Mission {
       const back = k === 2 ? -8 : k === 1 ? -8 : 0;
       const rv = this.vehicle(t, this.startPos.x + back, this.startPos.z + lane - (k === 0 ? 0 : 0), Math.PI / 2, c);
       if (k === 0) { rv.z = this.startPos.z - 2.5; }
+      rv.health = rv.maxHealth = rv.maxHealth * 2;
       const d = this.npc('civ', rv.x, rv.z);
+      d.health = 400;
       g.npcs.putInVehicle(d, rv);
       const r = { v: rv, cp: 0, done: false };
-      new NavAI(g, rv, { mode: 'goto', speedF: [0.92, 0.88, 0.85][k], avoid: false, target: () => this.cps[Math.min(r.cp, this.cps.length - 1)] });
+      new NavAI(g, rv, { mode: 'goto', speedF: [0.86, 0.82, 0.8][k], avoid: false, target: () => this.cps[Math.min(r.cp, this.cps.length - 1)] });
       rv.ai.frozen = true;
       this.racers.push(r);
     });
@@ -318,7 +320,7 @@ class NightRace extends Mission {
       for (const r of this.racers) {
         if (r.done || r.v.dead) continue;
         const c = this.cps[r.cp];
-        if (Math.hypot(r.v.x - c.x, r.v.z - c.z) < 14) { r.cp++; if (r.cp >= this.cps.length) { r.done = true; r.finishT = this.raceT; } }
+        if (Math.hypot(r.v.x - c.x, r.v.z - c.z) < 14) { r.cp++; if (r.cp >= this.cps.length) { r.done = true; r.finishT = this.raceT; r.v.ai.frozen = true; } }
       }
       const c = this.cps[this.myCp];
       const q = this.pos();
@@ -402,7 +404,7 @@ class Dockside extends Mission {
           const v = this.vehicle(pick(['muscle', 'suv']), roadCoord(10) + 6, roadCoord(9 + k) + 20, 0, '#8e0e22');
           const d = this.npc('gang', v.x, v.z); d.weapon = 'smg';
           g.npcs.putInVehicle(d, v);
-          new NavAI(g, v, { mode: 'chase', ram: true, speedF: 0.8, target: () => { const pv = this.game.player.vehicle; return pv ? { x: pv.x, z: pv.z, vx: pv.vx, vz: pv.vz } : { x: this.p.x, z: this.p.z }; } });
+          new NavAI(g, v, { mode: 'chase', ram: true, speedF: 0.8, target: () => { const pv = this.game.player.vehicle; return pv ? { x: pv.x, z: pv.z, vx: pv.vx, vz: pv.vz, veh: true } : { x: this.p.x, z: this.p.z }; } });
           v.gangChaser = true;
         }
       }

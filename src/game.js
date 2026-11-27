@@ -363,7 +363,7 @@ export class Game {
       if (d > R + 2) continue;
       const f = 1 - d / (R + 2);
       if (owner === 'player') v.lastAttacker = 'player';
-      v.damage(dmg * f * 4, owner);
+      v.damage(dmg * f * 3, owner);
       const dx = (v.x - x) / (d || 1), dz = (v.z - z) / (d || 1);
       const k = (8000 * f) / v.spec.mass;
       v.vx += dx * k; v.vz += dz * k; v.vy += k * 0.6; v.y += 0.05; v.spin += rand(-1, 1) * f * 2;

@@ -309,7 +309,7 @@ export class NPC {
             this.fireT -= dt;
             if (this.fireT <= 0) {
               const w = WEAPONS[this.weapon];
-              this.fireT = w.rate * (this.kind === 'swat' ? 1.5 : 2.6) + rand(0, 0.4);
+              this.fireT = w.rate * (this.kind === 'swat' ? 2.2 : 3.5) + rand(0.1, 0.6);
               this.shootAt(t, tx, tz, d);
             }
           }
@@ -339,7 +339,9 @@ export class NPC {
   shootAt(t, tx, tz, d) {
     const g = this.game;
     const w = WEAPONS[this.weapon];
-    let acc = clamp(0.8 - d / 45, 0.12, 0.7);
+    let acc = clamp(0.6 - d / 50, 0.08, 0.45);
+    const lvl = g.police.level;
+    if (this.kind === 'cop' || this.kind === 'swat') acc *= [1, 0.6, 0.7, 0.85, 1, 1.1][lvl] || 1;
     if (t.vehicle) acc *= 0.8;
     if (t.speed > 5) acc *= 0.6;
     if (g.difficulty) acc *= g.difficulty;
@@ -352,8 +354,8 @@ export class NPC {
     g.effects.flash(ox, oy, oz);
     g.audio && g.audio.gunshot(this.weapon, this);
     if (hit) {
-      if (t.vehicle) { t.vehicle.damage(w.damage * 0.8); if (Math.random() < 0.3) t.damage(w.damage * 0.5, this); }
-      else t.damage(w.damage * 0.6, this);
+      if (t.vehicle) { t.vehicle.damage(w.damage * 0.8); if (Math.random() < 0.25) t.damage(w.damage * 0.3, this); }
+      else t.damage(w.damage * 0.35, this);
     } else g.effects.impact(ex, ey, ez);
   }
 
