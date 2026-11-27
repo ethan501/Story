@@ -143,6 +143,12 @@ export class Police {
     this.spawnT = 0;
     this.arrestT = 0;
     this.flash = 0;
+    this.chaseTarget = () => {
+      if (this.level === 0) return null;
+      const pl = this.game.player;
+      if (this.seen) return pl.vehicle ? { x: pl.vehicle.x, z: pl.vehicle.z, vx: pl.vehicle.vx, vz: pl.vehicle.vz, y: pl.vehicle.y, veh: true } : { x: pl.x, z: pl.z, vx: pl.vx, vz: pl.vz, y: pl.y };
+      return { x: this.lastSeen.x, z: this.lastSeen.z };
+    };
   }
   setLevel(l) {
     l = clamp(l, 0, 5);
@@ -202,12 +208,7 @@ export class Police {
       const ai = new NavAI(g, v, {
         kind: 'police', mode: 'chase', ram: this.level >= 3,
         speedF: 0.85 + this.level * 0.03,
-        target: () => {
-          if (this.level === 0) return null;
-          const pl = g.player;
-          if (this.seen) return pl.vehicle ? { x: pl.vehicle.x, z: pl.vehicle.z, vx: pl.vehicle.vx, vz: pl.vehicle.vz, y: pl.vehicle.y, veh: true } : { x: pl.x, z: pl.z, vx: pl.vx, vz: pl.vz, y: pl.y };
-          return { x: this.lastSeen.x, z: this.lastSeen.z };
-        },
+        target: this.chaseTarget,
       });
       ai.isCop = true;
       // passenger cop at 2+ stars
@@ -284,6 +285,15 @@ export class Police {
       if (this.level >= 3 && p.vehicle && p.vehicle.speed > 12 && this.roadblockT <= 0) {
         this.roadblockT = 30 - this.level * 3;
         this.spawnRoadblock(p.vehicle);
+      }
+      // nearby patrol cars join the chase
+      for (const v of g.vehicles) {
+        if (!v.isPatrol || v.isPolice || v.dead || !(v.driver && v.driver.npc)) continue;
+        if (Math.hypot(v.x - px, v.z - pz) > 160 || this.cars.length >= 8) continue;
+        v.isPolice = true; v.sirenOn = true;
+        const ai = new NavAI(g, v, { kind: 'police', mode: 'chase', ram: this.level >= 3, speedF: 0.85, target: this.chaseTarget });
+        ai.isCop = true;
+        this.cars.push(v);
       }
       // cops get out when close
       for (const v of this.cars) {

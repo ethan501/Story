@@ -11,6 +11,8 @@ const G = {
   gun: new THREE.BoxGeometry(0.07, 0.16, 0.34).translate(0, -0.6, 0.12),
   cap: new THREE.BoxGeometry(0.3, 0.08, 0.36).translate(0, 0.3, 0.04),
   vest: new THREE.BoxGeometry(0.54, 0.4, 0.32).translate(0, 0.3, 0),
+  hairLong: new THREE.BoxGeometry(0.29, 0.42, 0.1).translate(0, 0.08, -0.14),
+  skirt: new THREE.BoxGeometry(0.46, 0.34, 0.3).translate(0, -0.12, 0),
 };
 
 const matCache = new Map();
@@ -26,7 +28,8 @@ const SHIRT = ['#d94f4f', '#4f7fd9', '#f2f2f2', '#2d2d2d', '#5fb36b', '#f2c14f',
 const PANTS = ['#2c3e50', '#34495e', '#1f1f1f', '#6b5b45', '#4a6fa5', '#8c7a5b', '#3d3d3d'];
 
 export function randomLook() {
-  return { skin: pick(SKIN), hair: pick(HAIR), shirt: pick(SHIRT), pants: pick(PANTS), shoes: pick(['#222', '#eee', '#5a3a28']) };
+  const long = Math.random() < 0.4;
+  return { skin: pick(SKIN), hair: pick(HAIR), shirt: pick(SHIRT), pants: pick(PANTS), shoes: pick(['#222', '#eee', '#5a3a28']), longHair: long, skirt: long && Math.random() < 0.4 ? pick(['#2c3e50', '#8e44ad', '#c0392b', '#f2f2f2', '#16a085']) : null };
 }
 
 const VC_MAT = new THREE.MeshLambertMaterial({ vertexColors: true });
@@ -72,12 +75,15 @@ export function createHuman(look = randomLook()) {
   root.add(body);
   // torso (+vest) as one mesh
   const torsoParts = [part(G.torso, look.shirt)];
+  if (look.skirt) torsoParts.push(part(G.skirt, look.skirt));
   if (look.vest) torsoParts.push(part(G.vest, look.vest, 0, 0.05, 0));
   const torso = vcMesh(mergeParts(torsoParts));
   torso.position.set(0, 0.8, 0);
   body.add(torso);
   const headPivot = new THREE.Group(); headPivot.position.set(0, 1.42, 0); body.add(headPivot);
-  headPivot.add(vcMesh(mergeParts([part(G.head, look.skin), look.cap ? part(G.cap, look.cap) : part(G.hair, look.hair)])));
+  const headParts = [part(G.head, look.skin), look.cap ? part(G.cap, look.cap) : part(G.hair, look.hair)];
+  if (look.longHair && !look.cap) headParts.push(part(G.hairLong, look.hair));
+  headPivot.add(vcMesh(mergeParts(headParts)));
   const mkLimb = (geos, x, y) => {
     const pivot = new THREE.Group(); pivot.position.set(x, y, 0); body.add(pivot);
     pivot.add(vcMesh(mergeParts(geos)));

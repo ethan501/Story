@@ -126,7 +126,10 @@ export class NPC {
     if (this.kind === 'civ') g.pickups.spawn('cash', this.x, this.z, Math.floor(rand(5, 60)));
     else if (this.kind === 'cop') g.pickups.spawn('ammo', this.x, this.z, 'pistol');
     else if (this.kind === 'swat') g.pickups.spawn('ammo', this.x, this.z, 'smg');
-    else if (this.kind === 'gang') g.pickups.spawn(chance(0.5) ? 'ammo' : 'cash', this.x, this.z, chance(0.5) ? this.weapon || 'pistol' : Math.floor(rand(40, 150)));
+    else if (this.kind === 'gang') {
+      if (chance(0.5)) g.pickups.spawn('ammo', this.x, this.z, this.weapon || 'pistol');
+      else g.pickups.spawn('cash', this.x, this.z, Math.floor(rand(40, 150)));
+    }
     if (this.onDeath) this.onDeath(attacker);
     g.noise(this.x, this.z, 25, 'death');
   }
