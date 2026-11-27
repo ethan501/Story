@@ -187,7 +187,7 @@ export class World {
     return out;
   }
   // Ray vs static colliders using a 2D DDA over the grid. Returns {t, collider} or null.
-  raycast(ox, oy, oz, dx, dy, dz, maxT) {
+  raycast(ox, oy, oz, dx, dy, dz, maxT, skipThin = false) {
     const g = this.gridSize;
     let i = Math.floor(ox / g), j = Math.floor(oz / g);
     const stepI = dx > 0 ? 1 : -1, stepJ = dz > 0 ? 1 : -1;
@@ -204,6 +204,7 @@ export class World {
         for (const c of cell) {
           if (c._st === st || !c.alive) continue;
           c._st = st;
+          if (skipThin && (c.type === 'lamp' || c.type === 'tree' || c.type === 'pole')) continue;
           const h = rayAABB(ox, oy, oz, dx, dy, dz, c.minX, c.minY, c.minZ, c.maxX, c.maxY, c.maxZ, maxT);
           if (h < best) { best = h; bestC = c; }
         }

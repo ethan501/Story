@@ -58,7 +58,7 @@ export class CameraRig {
     // collision: pull camera in front of walls
     let d = this.dist;
     const bx = -this.dir.x, by = -this.dir.y, bz = -this.dir.z;
-    const hit = g.world.raycast(tx, ty, tz, bx, by, bz, d + 0.3);
+    const hit = g.world.raycast(tx, ty, tz, bx, by, bz, d + 0.3, true);
     if (hit) d = Math.max(0.6, hit.t - 0.35);
     // smooth zoom in/out (snap in quickly, ease out)
     if (d < this.curDist) this.curDist = d; else this.curDist += (d - this.curDist) * Math.min(1, dt * 4);

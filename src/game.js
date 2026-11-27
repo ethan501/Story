@@ -13,6 +13,7 @@ import { Projectiles, WEAPONS } from './weapons.js';
 import { MissionManager, STORY } from './missions.js';
 import { Player } from './player.js';
 import { CameraRig } from './camera.js';
+import { TrafficLights } from './lights.js';
 import { rand, pick, clamp, formatMoney, lerp } from './utils.js';
 
 const SAVE_KEY = 'solanoHeat.save.v1';
@@ -58,6 +59,7 @@ export class Game {
     this.buildSky();
 
     this.world = new World(scene);
+    this.lights = new TrafficLights(this);
     this.headlightMat = new THREE.MeshBasicMaterial({ map: this.world.glowTex, color: '#fff2c8', transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false });
     this.effects = new Effects(scene, this.world.glowTex);
     this.audio = new Audio(this);
@@ -634,6 +636,26 @@ export class Game {
       if (!this.hud.mapOpen && !inp.isTouch) inp.lock();
     }
     if (this.hud.shopOpen) for (let k = 1; k <= 7; k++) if (inp.hit('Digit' + k)) { this.shopBuy(k - 1); this.hud.shopRender(); }
+    this.checkCheats(inp);
+  }
+  checkCheats(inp) {
+    for (const code of inp.pressed) {
+      if (!code.startsWith('Key')) continue;
+      this.cheatBuf = ((this.cheatBuf || '') + code.slice(3)).slice(-12);
+      const p = this.player;
+      const hit = (word) => this.cheatBuf.endsWith(word);
+      let msg = null;
+      if (hit('GUNSMITH')) { for (const id of ['pistol', 'smg', 'shotgun', 'rifle', 'rpg', 'grenade']) p.giveWeapon(id, WEAPONS[id].ammoPack * 3); msg = 'All weapons'; }
+      else if (hit('PATCHUP')) { p.health = p.maxHealth; p.armor = 100; msg = 'Health and armor'; }
+      else if (hit('COOLDOWN')) { this.police.clear(); msg = 'Wanted level cleared'; }
+      else if (hit('MOREHEAT')) { this.police.setLevel(this.police.level + 1); msg = 'More heat'; }
+      else if (hit('BIGBUCKS')) { this.addMoney(25000); msg = '+$25,000'; }
+      else if (hit('NITRO') && !p.vehicle) {
+        const v = new Vehicle(this, 'sports', p.x + Math.sin(p.h) * 5, p.z + Math.cos(p.h) * 5, p.h);
+        this.vehicles.push(v); msg = 'Furia GT delivered';
+      }
+      if (msg) { this.cheatBuf = ''; this.cheated = true; this.hud.popup('CHEAT: ' + msg); this.audio.pickup(); }
+    }
   }
   update(dt) {
     this.time += dt;
@@ -661,6 +683,7 @@ export class Game {
     this.projectiles.update(dt);
     this.pickups.update(dt);
     this.markers.update(dt);
+    this.lights.update(dt);
     this.effects.update(dt);
     this.updateTraffic(dt);
     this.updateShops(dt);

@@ -142,6 +142,15 @@ export class TrafficAI extends DriverBase {
         if (Math.random() < 0.3) this.lane = Math.random() < 0.5 ? 2.2 : 5.8;
       }
     }
+    // traffic lights: stop before the line unless already committed to the junction
+    const lights = this.game.lights;
+    if (lights && this.panic <= 0 && t > CELL - 40 && t < CELL - 12.5) {
+      const st = lights.state(this.i + this.di, this.j + this.dj, this.di !== 0 ? 'x' : 'z');
+      if (st === 'red' || (st === 'yellow' && t < CELL - 20)) {
+        desired = Math.min(desired, Math.max(0, (CELL - 14 - t) * 0.9));
+        if (desired < 1) this.blockedT = 0;
+      }
+    }
     // obstacle avoidance
     if (this.ignoreT > 0) this.ignoreT -= dt;
     else {
