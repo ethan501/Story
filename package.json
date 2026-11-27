@@ -1,0 +1,27 @@
+{
+  "name": "solano-heat",
+  "version": "1.0.0",
+  "description": "Solano Heat - an open-city crime sandbox game for the browser",
+  "scripts": {
+    "build": "esbuild src/main.js --bundle --format=esm --minify --target=es2020 --outfile=dist/game.js",
+    "dev": "esbuild src/main.js --bundle --format=esm --sourcemap --outfile=dist/game.js --servedir=. --serve=8080"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ethan501/Story.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "bugs": {
+    "url": "https://github.com/ethan501/Story/issues"
+  },
+  "homepage": "https://github.com/ethan501/Story#readme",
+  "dependencies": {
+    "three": "^0.170.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.24.0"
+  },
+  "private": true
+}

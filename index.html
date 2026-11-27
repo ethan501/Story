@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#0b0e1a">
+<title>Solano Heat</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <div id="loading"><div class="logo">SOLANO <span>HEAT</span></div><div class="spin"></div><div>Building Port Solano...</div></div>
+  <div id="ui">
+    <div id="title">
+      <div class="titlebox">
+        <div class="logo">SOLANO <span>HEAT</span></div>
+        <div class="tag">An open-city crime sandbox. Steal cars, pull jobs, outrun the law.</div>
+        <button id="btnContinue" class="btn primary">Continue</button>
+        <button id="btnNew" class="btn">New Game</button>
+        <div class="controls">
+          <div><b>WASD</b> move / drive</div><div><b>Mouse</b> look / aim</div>
+          <div><b>Shift</b> sprint</div><div><b>Space</b> jump / handbrake</div>
+          <div><b>F</b> enter / exit vehicle</div><div><b>LMB</b> attack &nbsp; <b>RMB</b> aim</div>
+          <div><b>Q / E</b>, wheel, 1-7 weapons</div><div><b>R</b> reload / radio</div>
+          <div><b>H</b> horn &nbsp; <b>G</b> siren</div><div><b>T</b> taxi job &nbsp; <b>M</b> map</div>
+          <div><b>Esc</b> pause</div><div><b>`</b> FPS counter</div>
+        </div>
+        <div class="touchnote">On a phone? Left side of the screen moves, right side looks around.</div>
+      </div>
+    </div>
+
+    <div id="hud">
+      <div id="topright">
+        <div id="clock">17:00</div>
+        <div id="money">$0</div>
+        <div id="weapon"></div>
+        <div class="bar"><div id="hpbar"></div></div>
+        <div class="bar armor" id="arwrap"><div id="arbar"></div></div>
+        <div id="stars"></div>
+      </div>
+      <div id="mmwrap"><canvas id="minimap" width="440" height="440"></canvas></div>
+      <div id="stamwrap"><div id="stamina"></div></div>
+      <div id="crosshair"></div>
+      <div id="dmgdir"></div>
+      <div id="vignette"></div>
+      <div id="bigmsg"></div>
+      <div id="subtitle"></div>
+      <div id="help"></div>
+      <div id="objective"></div>
+      <div id="timer"></div>
+      <div id="counter"></div>
+      <div id="popup"></div>
+      <div id="radio"></div>
+      <div id="district"></div>
+      <div id="speedo"></div>
+      <div id="fps"></div>
+      <div id="shop"></div>
+    </div>
+
+    <div id="mapwrap">
+      <canvas id="fullmap"></canvas>
+      <div class="maphelp">Click to set a waypoint &middot; right-click / click again to clear &middot; <b>M</b> to close <button id="mapclose" class="btn small">Close</button></div>
+    </div>
+
+    <div id="pause">
+      <div class="panel">
+        <h1>PAUSED</h1>
+        <button id="btnResume" class="btn primary">Resume</button>
+        <button id="btnSave" class="btn">Save Game</button>
+        <div class="settings">
+          <label>Volume <input id="volume" type="range" min="0" max="1" step="0.05" value="0.8"></label>
+          <label>Radio <input id="music" type="range" min="0" max="1" step="0.05" value="0.5"></label>
+          <label>Mouse sensitivity <input id="sens" type="range" min="0.3" max="2.5" step="0.1" value="1"></label>
+          <label>Invert look <input id="invert" type="checkbox"></label>
+          <label>Graphics <select id="quality"><option value="high">High (shadows)</option><option value="low">Low (faster)</option></select></label>
+          <div id="qnote" style="display:none">Reload the page to apply.</div>
+          <button id="btnTime" class="btn small">Skip 6 hours</button>
+        </div>
+        <div id="stats"></div>
+        <button id="btnQuit" class="btn small">Quit to title</button>
+      </div>
+    </div>
+
+    <div id="credits">
+      <div class="logo">SOLANO <span>HEAT</span></div>
+      <div class="cr">You made it out of Port Solano with the money.</div>
+      <div class="cr small">Thanks for playing. Free roam continues: find all hidden packages and unique stunts.</div>
+    </div>
+  </div>
+</div>
+<script type="module" src="dist/game.js"></script>
+</body>
+</html>

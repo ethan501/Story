@@ -1,0 +1,260 @@
+import { clamp, angleDiff, pick, rand } from './utils.js';
+import { CELL, N, HALF, roadCoord } from './world.js';
+
+const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+
+class DriverBase {
+  constructor(game, v) {
+    this.game = game; this.v = v; v.ai = this;
+    this.stuckT = 0; this.reverseT = 0; this.reverseSteer = 0;
+    this.ignoreT = 0; this.blockedT = 0;
+  }
+  steerTo(tx, tz) {
+    const v = this.v;
+    const want = Math.atan2(tx - v.x, tz - v.z);
+    const err = angleDiff(v.h, want);
+    this.angErr = err;
+    return clamp(err * 2.6, -1, 1);
+  }
+  drive(dt, tx, tz, desired) {
+    const v = this.v;
+    let steer = this.steerTo(tx, tz);
+    desired *= clamp(1.2 - Math.abs(this.angErr) / 1.4, 0.3, 1);
+    let throttle = clamp((desired - v.forwardSpeed) * 0.35, -1, 1);
+    // big heading error when slow: allow tighter turn by slowing down
+    if (Math.abs(this.angErr) > 1.3 && v.forwardSpeed > 8) throttle = -0.6;
+    // stuck detection
+    if (this.reverseT > 0) {
+      this.reverseT -= dt;
+      v.ctl.throttle = -1; v.ctl.steer = this.reverseSteer; v.ctl.handbrake = 0;
+      return;
+    }
+    if (throttle > 0.3 && Math.abs(v.forwardSpeed) < 0.8) {
+      this.stuckT += dt;
+      if (this.stuckT > 1.4) { this.stuckT = 0; this.reverseT = 1.1; this.reverseSteer = -Math.sign(steer || 1); }
+    } else this.stuckT = Math.max(0, this.stuckT - dt);
+    // target behind us: reverse-turn
+    if (Math.abs(this.angErr) > 2.4 && Math.abs(v.forwardSpeed) < 4 && desired > 2) {
+      this.reverseT = 0.9; this.reverseSteer = -Math.sign(this.angErr);
+    }
+    v.ctl.throttle = throttle; v.ctl.steer = steer; v.ctl.handbrake = 0;
+  }
+  // distance to the nearest obstacle in our lane ahead (Infinity if none)
+  obstacleAhead(range, laneHalf = 1.8) {
+    const v = this.v, g = this.game;
+    const fx = Math.sin(v.h), fz = Math.cos(v.h), rx = -fz, rz = fx;
+    let best = Infinity;
+    const test = (x, z, w) => {
+      const dx = x - v.x, dz = z - v.z;
+      const along = dx * fx + dz * fz;
+      if (along <= 0 || along > range) return;
+      const lat = Math.abs(dx * rx + dz * rz);
+      if (lat < laneHalf + w) best = Math.min(best, along);
+    };
+    for (const o of g.vehicles) {
+      if (o === v || o.removed) continue;
+      if (Math.abs(o.x - v.x) > range + 5 || Math.abs(o.z - v.z) > range + 5) continue;
+      test(o.x, o.z, o.spec.wid / 2);
+    }
+    const p = g.player;
+    if (!p.vehicle && !p.dead) test(p.x, p.z, 0.4);
+    for (const n of g.npcs) {
+      if (n.dead || n.vehicle) continue;
+      if (Math.abs(n.x - v.x) > range || Math.abs(n.z - v.z) > range) continue;
+      test(n.x, n.z, 0.4);
+    }
+    return best;
+  }
+}
+
+// Lane-following civilian driver
+export class TrafficAI extends DriverBase {
+  constructor(game, v, i, j, di, dj) {
+    super(game, v);
+    this.kind = 'traffic';
+    this.i = i; this.j = j; this.di = di; this.dj = dj;
+    this.lane = Math.random() < 0.5 ? 2.2 : 5.8;
+    this.next = null;
+    this.cruise = rand(10, 14);
+    this.panic = 0;
+    this.honkT = 0;
+  }
+  static spawnOnRoad(game, v, i, j, di, dj, t) {
+    const ai = new TrafficAI(game, v, i, j, di, dj);
+    const A = game.world.nodePos(i, j);
+    const rx = -dj, rz = di;
+    v.x = A.x + di * t + rx * ai.lane;
+    v.z = A.z + dj * t + rz * ai.lane;
+    v.h = Math.atan2(di, dj);
+    v.y = game.world.groundHeight(v.x, v.z);
+    v.vx = di * ai.cruise * 0.7; v.vz = dj * ai.cruise * 0.7;
+    return ai;
+  }
+  chooseNext() {
+    const bi = this.i + this.di, bj = this.j + this.dj;
+    const opts = [];
+    for (const [di, dj] of DIRS) {
+      if (di === -this.di && dj === -this.dj) continue;
+      const ni = bi + di, nj = bj + dj;
+      if (ni < 0 || nj < 0 || ni > N || nj > N) continue;
+      const w = di === this.di && dj === this.dj ? 2 : 1;
+      for (let k = 0; k < w; k++) opts.push([di, dj]);
+    }
+    if (!opts.length) opts.push([-this.di, -this.dj]);
+    this.next = pick(opts);
+  }
+  onAttacked() {
+    this.panic = 12;
+    if (this.v.driver && this.v.driver.npc && Math.random() < 0.35 && this.v.speed < 6) {
+      this.game.npcs.exitVehicle(this.v.driver, true);
+    }
+  }
+  onRammed(imp) {
+    if (imp > 5) this.onAttacked();
+  }
+  update(dt) {
+    const v = this.v;
+    if (!v.driver || v.dead) { v.ctl.throttle = 0; v.ctl.steer = 0; v.ctl.handbrake = v.dead ? 1 : 0.5; return; }
+    this.panic = Math.max(0, this.panic - dt);
+    const world = this.game.world;
+    const A = world.nodePos(this.i, this.j);
+    const B = world.nodePos(this.i + this.di, this.j + this.dj);
+    const rx = -this.dj, rz = this.di;
+    const t = (v.x - A.x) * this.di + (v.z - A.z) * this.dj;
+    if (t > CELL - 16 && !this.next) this.chooseNext();
+    let tx, tz;
+    const look = 6 + Math.abs(v.forwardSpeed) * 0.5;
+    let desired = this.panic > 0 ? 24 : this.cruise;
+    if (t < CELL - 11) {
+      const tt = Math.min(t + look, CELL - 9);
+      tx = A.x + this.di * tt + rx * this.lane;
+      tz = A.z + this.dj * tt + rz * this.lane;
+    } else {
+      const [ndi, ndj] = this.next;
+      const nrx = -ndj, nrz = ndi;
+      tx = B.x + ndi * 10 + nrx * this.lane;
+      tz = B.z + ndj * 10 + nrz * this.lane;
+      if (ndi !== this.di || ndj !== this.dj) desired = Math.min(desired, this.panic > 0 ? 12 : 7);
+      const tn = (v.x - B.x) * ndi + (v.z - B.z) * ndj;
+      if (tn > 1 || t > CELL + 10) {
+        this.i += this.di; this.j += this.dj;
+        this.di = ndi; this.dj = ndj; this.next = null;
+        if (Math.random() < 0.3) this.lane = Math.random() < 0.5 ? 2.2 : 5.8;
+      }
+    }
+    // obstacle avoidance
+    if (this.ignoreT > 0) this.ignoreT -= dt;
+    else {
+      const obs = this.obstacleAhead(this.panic > 0 ? 10 : 22);
+      if (obs < Infinity) {
+        desired = Math.min(desired, Math.max(0, (obs - 6.5) * 0.9));
+        if (desired < 1) {
+          this.blockedT += dt;
+          if (this.blockedT > 2.5 && this.honkT <= 0) { this.honkT = 3; this.game.audio && this.game.audio.horn(v); }
+          if (this.blockedT > 6) { this.ignoreT = 2; this.blockedT = 0; }
+        }
+      } else this.blockedT = 0;
+    }
+    this.honkT -= dt;
+    this.drive(dt, tx, tz, desired);
+    if (desired < 0.5 && v.forwardSpeed < 2 && this.reverseT <= 0) { v.ctl.throttle = v.forwardSpeed > 0.2 ? -1 : 0; v.ctl.handbrake = 1; this.stuckT = 0; }
+  }
+}
+
+// Grid-navigating driver. mode: 'chase' | 'flee' | 'goto'
+export class NavAI extends DriverBase {
+  constructor(game, v, opts) {
+    super(game, v);
+    this.kind = opts.kind || 'nav';
+    this.mode = opts.mode || 'chase';
+    this.getTarget = opts.target; // () => {x,z,vx,vz}
+    this.speedF = opts.speedF || 1;
+    this.ram = !!opts.ram;
+    this.avoid = opts.avoid !== false;
+    this.wp = null; this.wpT = 0;
+    this.arriveDist = opts.arriveDist || 6;
+  }
+  roadInfo(x, z) {
+    const fi = (x + HALF) / CELL, fj = (z + HALF) / CELL;
+    const ri = clamp(Math.round(fi), 0, N), rj = clamp(Math.round(fj), 0, N);
+    const lx = Math.abs(x - roadCoord(ri)), lz = Math.abs(z - roadCoord(rj));
+    if (lx < 10 && lz < 10) return { type: 'node', i: ri, j: rj };
+    if (lx < 10) { const j0 = clamp(Math.floor(fj), 0, N - 1); return { type: 'v', i: ri, a: [ri, j0], b: [ri, j0 + 1] }; }
+    if (lz < 10) { const i0 = clamp(Math.floor(fi), 0, N - 1); return { type: 'h', j: rj, a: [i0, rj], b: [i0 + 1, rj] }; }
+    return { type: 'off', i: ri, j: rj };
+  }
+  score(node, tgt) {
+    const p = roadCoord(node[0]), q = roadCoord(node[1]);
+    if (this.mode === 'flee') return -Math.hypot(p - tgt.x, q - tgt.z) + rand(0, 30);
+    return Math.abs(p - tgt.x) + Math.abs(q - tgt.z);
+  }
+  pickWaypoint(tgt) {
+    const v = this.v;
+    const info = this.roadInfo(v.x, v.z);
+    const fx = Math.sin(v.h), fz = Math.cos(v.h);
+    const behindPenalty = (node) => {
+      const dx = roadCoord(node[0]) - v.x, dz = roadCoord(node[1]) - v.z;
+      const d = Math.hypot(dx, dz) || 1;
+      return (dx * fx + dz * fz) / d < -0.3 ? 60 : 0;
+    };
+    let cands;
+    if (info.type === 'node') {
+      cands = [];
+      for (const [di, dj] of DIRS) {
+        const ni = info.i + di, nj = info.j + dj;
+        if (ni < 0 || nj < 0 || ni > N || nj > N) continue;
+        cands.push([ni, nj]);
+      }
+    } else if (info.type === 'off') {
+      const rp = this.game.world.nearestRoadPoint(v.x, v.z);
+      return { x: rp.x, z: rp.z };
+    } else cands = [info.a, info.b];
+    let best = null, bs = Infinity;
+    for (const c of cands) {
+      const s = this.score(c, tgt) + behindPenalty(c);
+      if (s < bs) { bs = s; best = c; }
+    }
+    return { x: roadCoord(best[0]), z: roadCoord(best[1]), node: best };
+  }
+  update(dt) {
+    const v = this.v, game = this.game;
+    if (!v.driver || v.dead || this.frozen) { v.ctl.throttle = 0; v.ctl.steer = 0; v.ctl.handbrake = 1; return; }
+    const tgt = this.getTarget();
+    if (!tgt) { v.ctl.throttle = 0; v.ctl.handbrake = 1; return; }
+    const dx = tgt.x - v.x, dz = tgt.z - v.z;
+    const d = Math.hypot(dx, dz);
+    let tx, tz;
+    let desired = v.spec.maxSpeed * this.speedF;
+    const direct = this.mode !== 'flee' && d < 45 && game.world.lineOfSight(v.x, v.y + 1, v.z, tgt.x, (tgt.y || 0) + 1, tgt.z);
+    if (direct) {
+      const lead = this.ram ? Math.min(1.2, d / 25) : 0;
+      tx = tgt.x + (tgt.vx || 0) * lead; tz = tgt.z + (tgt.vz || 0) * lead;
+      if (this.mode === 'goto' && d < 25) desired = Math.max(4, d * 0.8);
+      if (!this.ram && this.mode === 'chase' && d < 12) desired = Math.max(0, (d - 7) * 2);
+      this.wp = null;
+    } else {
+      this.wpT -= dt;
+      if (!this.wp || this.wpT <= 0 || Math.hypot(this.wp.x - v.x, this.wp.z - v.z) < 9) {
+        this.wp = this.pickWaypoint(tgt);
+        this.wpT = 1.5;
+      }
+      tx = this.wp.x; tz = this.wp.z;
+      const wd = Math.hypot(tx - v.x, tz - v.z);
+      // slow down for upcoming turns
+      const ax = (tx - v.x) / (wd || 1), az = (tz - v.z) / (wd || 1);
+      const bx = tgt.x - tx, bz = tgt.z - tz, bl = Math.hypot(bx, bz) || 1;
+      const straight = (ax * bx + az * bz) / bl;
+      if (straight < 0.7 && wd < 40) desired = Math.min(desired, 13 + wd * 0.4);
+    }
+    if (this.avoid && !this.ram) {
+      const obs = this.obstacleAhead(14, 1.5);
+      if (obs < Infinity && this.ignoreT <= 0) {
+        desired = Math.min(desired, Math.max(2, obs - 5));
+        this.blockedT += dt;
+        if (this.blockedT > 3) { this.ignoreT = 2; this.blockedT = 0; }
+      } else this.blockedT = 0;
+      this.ignoreT -= dt;
+    }
+    this.drive(dt, tx, tz, desired);
+  }
+}

@@ -1,0 +1,133 @@
+export class Input {
+  constructor(canvas) {
+    this.canvas = canvas;
+    this.keys = new Set();
+    this.pressed = new Set();
+    this.virtual = new Set();
+    this.virtualPressed = new Set();
+    this.mouse = [false, false, false];
+    this.clicked = [false, false, false];
+    this.dx = 0; this.dy = 0; this.wheel = 0;
+    this.locked = false;
+    this.joy = { x: 0, y: 0, active: false };
+    this.isTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
+    this.enabled = true;
+
+    addEventListener('keydown', (e) => {
+      if (e.repeat) return;
+      if (['Space', 'ArrowUp', 'ArrowDown', 'Tab'].includes(e.code)) e.preventDefault();
+      this.keys.add(e.code); this.pressed.add(e.code);
+    });
+    addEventListener('keyup', (e) => this.keys.delete(e.code));
+    addEventListener('blur', () => { this.keys.clear(); this.mouse = [false, false, false]; });
+    addEventListener('mousemove', (e) => {
+      // Chrome sometimes reports huge bogus deltas right after pointer lock / recentering: drop them.
+      if (this.locked && Math.abs(e.movementX) < 200 && Math.abs(e.movementY) < 200) { this.dx += e.movementX; this.dy += e.movementY; }
+    });
+    canvas.addEventListener('mousedown', (e) => {
+      this.mouse[e.button] = true; this.clicked[e.button] = true;
+    });
+    addEventListener('mouseup', (e) => { this.mouse[e.button] = false; });
+    addEventListener('wheel', (e) => { this.wheel += Math.sign(e.deltaY); }, { passive: true });
+    canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+    document.addEventListener('pointerlockchange', () => {
+      this.locked = document.pointerLockElement === canvas;
+    });
+  }
+  lock() {
+    if (this.isTouch) return;
+    try { const p = this.canvas.requestPointerLock(); if (p && p.catch) p.catch(() => {}); } catch (e) { /* ignore */ }
+  }
+  down(code) { return this.keys.has(code) || this.virtual.has(code); }
+  hit(code) { return this.pressed.has(code) || this.virtualPressed.has(code); }
+  axisX() {
+    let v = (this.down('KeyD') || this.down('ArrowRight') ? 1 : 0) - (this.down('KeyA') || this.down('ArrowLeft') ? 1 : 0);
+    if (this.joy.active) v = this.joy.x;
+    return v;
+  }
+  axisY() {
+    let v = (this.down('KeyW') || this.down('ArrowUp') ? 1 : 0) - (this.down('KeyS') || this.down('ArrowDown') ? 1 : 0);
+    if (this.joy.active) v = this.joy.y;
+    return v;
+  }
+  fire() { return this.mouse[0] || this.virtual.has('Fire'); }
+  fireHit() { return this.clicked[0] || this.virtualPressed.has('Fire'); }
+  aim() { return this.mouse[2] || this.virtual.has('Aim'); }
+  vpress(code) { this.virtual.add(code); this.virtualPressed.add(code); }
+  vrelease(code) { this.virtual.delete(code); }
+  endFrame() {
+    this.pressed.clear(); this.virtualPressed.clear();
+    this.clicked = [false, false, false];
+    this.dx = 0; this.dy = 0; this.wheel = 0;
+  }
+}
+
+// On-screen controls for phones/tablets
+export function setupTouch(input, root) {
+  const el = document.createElement('div');
+  el.id = 'touch';
+  el.innerHTML = `
+    <div id="joyBase"><div id="joyKnob"></div></div>
+    <div class="tbtn" data-code="Fire" style="right:18px;bottom:120px;width:84px;height:84px">FIRE</div>
+    <div class="tbtn" data-code="Aim" style="right:112px;bottom:150px">AIM</div>
+    <div class="tbtn" data-code="Space" style="right:112px;bottom:70px">JUMP<br><small>/BRAKE</small></div>
+    <div class="tbtn" data-code="KeyF" style="right:18px;bottom:220px">ENTER<br><small>EXIT</small></div>
+    <div class="tbtn" data-code="KeyE" style="right:112px;bottom:230px">WPN</div>
+    <div class="tbtn small" data-code="ShiftLeft" style="right:200px;bottom:70px">RUN</div>
+    <div class="tbtn small" data-code="KeyT" style="right:200px;bottom:150px">JOB</div>
+    <div class="tbtn small" data-code="KeyM" style="left:12px;top:12px">MAP</div>
+    <div class="tbtn small" data-code="Escape" style="left:76px;top:12px">II</div>
+    <div class="tbtn small" data-code="KeyR" style="left:140px;top:12px">RADIO</div>
+  `;
+  root.appendChild(el);
+  const base = el.querySelector('#joyBase'), knob = el.querySelector('#joyKnob');
+  let joyId = null, lookId = null, jx = 0, jy = 0, lx = 0, ly = 0;
+  const R = 55;
+  for (const b of el.querySelectorAll('.tbtn')) {
+    const code = b.dataset.code;
+    b.addEventListener('touchstart', (e) => { e.preventDefault(); e.stopPropagation(); input.vpress(code); b.classList.add('on'); }, { passive: false });
+    const up = (e) => { e.preventDefault(); input.vrelease(code); b.classList.remove('on'); };
+    b.addEventListener('touchend', up, { passive: false });
+    b.addEventListener('touchcancel', up, { passive: false });
+  }
+  const canvas = input.canvas;
+  canvas.addEventListener('touchstart', (e) => {
+    e.preventDefault();
+    for (const t of e.changedTouches) {
+      if (t.clientX < innerWidth * 0.42 && joyId === null) {
+        joyId = t.identifier; jx = t.clientX; jy = t.clientY;
+        base.style.display = 'block';
+        base.style.left = jx - 70 + 'px'; base.style.top = jy - 70 + 'px';
+        knob.style.transform = 'translate(0px,0px)';
+        input.joy.active = true; input.joy.x = 0; input.joy.y = 0;
+      } else if (lookId === null) {
+        lookId = t.identifier; lx = t.clientX; ly = t.clientY;
+      }
+    }
+  }, { passive: false });
+  canvas.addEventListener('touchmove', (e) => {
+    e.preventDefault();
+    for (const t of e.changedTouches) {
+      if (t.identifier === joyId) {
+        let dx = t.clientX - jx, dy = t.clientY - jy;
+        const l = Math.hypot(dx, dy);
+        if (l > R) { dx *= R / l; dy *= R / l; }
+        knob.style.transform = `translate(${dx}px,${dy}px)`;
+        input.joy.x = dx / R; input.joy.y = -dy / R;
+        input.joy.run = l > R * 0.95;
+      } else if (t.identifier === lookId) {
+        input.dx += (t.clientX - lx) * 2.2; input.dy += (t.clientY - ly) * 2.2;
+        lx = t.clientX; ly = t.clientY;
+      }
+    }
+  }, { passive: false });
+  const end = (e) => {
+    for (const t of e.changedTouches) {
+      if (t.identifier === joyId) { joyId = null; input.joy.active = false; input.joy.x = input.joy.y = 0; input.joy.run = false; base.style.display = 'none'; }
+      if (t.identifier === lookId) lookId = null;
+    }
+  };
+  canvas.addEventListener('touchend', end);
+  canvas.addEventListener('touchcancel', end);
+  return el;
+}
