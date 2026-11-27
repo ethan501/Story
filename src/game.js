@@ -14,6 +14,7 @@ import { MissionManager, STORY } from './missions.js';
 import { Player } from './player.js';
 import { CameraRig } from './camera.js';
 import { TrafficLights } from './lights.js';
+import { Weather } from './weather.js';
 import { rand, pick, clamp, formatMoney, lerp } from './utils.js';
 
 const SAVE_KEY = 'solanoHeat.save.v1';
@@ -74,6 +75,8 @@ export class Game {
     this.missions = new MissionManager(this);
     this.player = new Player(this);
     this.rig = new CameraRig(this.camera, this);
+    this.weather = new Weather(this);
+    this.timeScale = 1;
     if (!high) { this.npcs.maxCiv = 22; }
     this.maxTraffic = high ? 26 : 16;
 
@@ -390,11 +393,15 @@ export class Game {
     if (kind === 'busted') this.hud.msg('ARRESTED', 'The cops took you in', 4, '#4d8dff');
     else this.hud.msg('FLATLINED', 'Patched up at Solano General', 4, '#ff3b3b');
     this.audio.failed();
+    this.timeScale = 0.35;
+    this.renderer.domElement.style.filter = kind === 'busted' ? 'saturate(0.3) brightness(0.9)' : 'grayscale(0.85) contrast(1.1)';
     setTimeout(() => this.respawn(), 4500);
   }
   respawn() {
     const p = this.player, L = this.world.locations;
     const busted = this.deathKind === 'busted';
+    this.timeScale = 1;
+    this.renderer.domElement.style.filter = '';
     const fee = Math.min(this.money, busted ? 500 : 300);
     this.money -= fee;
     p.dead = false; p.health = p.maxHealth; p.knocked = 0;
@@ -414,7 +421,7 @@ export class Game {
   }
   onEnterVehicle(v) {
     if (v.type === 'taxi' && !this.missions.active) this.hud.help('Press <b>T</b> (or JOB) to start taxi fares.', 4);
-    else if (v.type === 'police' && !this.missions.active) this.hud.help('Press <b>G</b> to toggle the siren.', 3);
+    else if (v.type === 'police' && !this.missions.active) this.hud.help('Press <b>T</b> (or JOB) for vigilante missions, <b>G</b> to toggle the siren.', 4);
     const st = this.audio.currentStation();
     if (st) this.hud.radio(st);
   }
@@ -602,7 +609,7 @@ export class Game {
   }
   frame() {
     const now = performance.now();
-    const dt = Math.min(0.05, (now - this.last) / 1000);
+    const dt = Math.min(0.05, (now - this.last) / 1000) * this.timeScale;
     this.last = now;
     if (this.started) this.handleGlobalKeys();
     if (!this.paused && this.started) this.update(dt);
@@ -690,6 +697,7 @@ export class Game {
     this.updateStunts(dt);
     this.rig.update(dt, inp);
     this.updateDayNight(dt);
+    this.weather.update(dt);
     this.hud.update(dt);
     this.audio.update(dt);
     // cheat-ish dev helper: hold ` to see FPS

@@ -255,7 +255,8 @@ export class Vehicle {
         vf -= Math.sign(vf) * Math.min(Math.abs(vf), 2.2 * dt);
       }
       if (c.handbrake) vf -= Math.sign(vf) * Math.min(Math.abs(vf), 9 * dt);
-      const grip = c.handbrake ? s.grip * 0.16 : s.grip * (Math.abs(vr) > 7 ? 0.55 : 1);
+      const wet = game.weather ? 1 - game.weather.rain * 0.22 : 1;
+      const grip = (c.handbrake ? s.grip * 0.16 : s.grip * (Math.abs(vr) > 7 ? 0.55 : 1)) * wet;
       vr -= vr * Math.min(1, grip * dt);
       const speedF = Math.min(1, Math.abs(vf) / s.maxSpeed);
       const target = c.steer * s.steer * (1 - 0.6 * speedF);

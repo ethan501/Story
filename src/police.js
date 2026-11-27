@@ -218,6 +218,32 @@ export class Police {
     return null;
   }
 
+  // Park two cruisers across the road at the next junction ahead of the player.
+  spawnRoadblock(pv) {
+    const g = this.game;
+    const sp = pv.speed || 1;
+    const dx = pv.vx / sp, dz = pv.vz / sp;
+    const alongX = Math.abs(dx) > Math.abs(dz);
+    const ni = Math.round((pv.x + 480) / CELL), nj = Math.round((pv.z + 480) / CELL);
+    for (let k = 2; k <= 3; k++) {
+      const i = alongX ? ni + Math.sign(dx) * k : ni, j = alongX ? nj : nj + Math.sign(dz) * k;
+      if (i < 0 || j < 0 || i > N || j > N) continue;
+      const x = roadCoord(i), z = roadCoord(j);
+      if (Math.hypot(x - pv.x, z - pv.z) < 110) continue;
+      const h = alongX ? 0 : Math.PI / 2; // parked across the direction of travel
+      for (const off of [-3, 3]) {
+        const cx = alongX ? x - Math.sign(dx) * 10 : x + off, cz = alongX ? z + off : z - Math.sign(dz) * 10;
+        const v = new Vehicle(g, this.level >= 4 ? 'suv' : 'police', cx, cz, h + (off > 0 ? 0.3 : -0.3), this.level >= 4 ? '#111' : undefined);
+        v.isPolice = true; v.sirenOn = true; v.roadblock = true;
+        g.vehicles.push(v);
+        const cop = g.npcs.spawn(this.level >= 4 ? 'swat' : 'cop', cx - (alongX ? Math.sign(dx) * 3 : 0), cz - (alongX ? 0 : Math.sign(dz) * 3));
+        cop.state = 'attack'; cop.target = g.player;
+      }
+      g.hud.help('Roadblock ahead!', 2);
+      return;
+    }
+  }
+
   update(dt) {
     const g = this.game, p = g.player;
     this.flash += dt;
@@ -254,6 +280,11 @@ export class Police {
         this.spawnCar();
       }
       if (this.level >= 4 && !this.heli) this.heli = new Helicopter(g);
+      this.roadblockT = (this.roadblockT ?? 12) - dt;
+      if (this.level >= 3 && p.vehicle && p.vehicle.speed > 12 && this.roadblockT <= 0) {
+        this.roadblockT = 30 - this.level * 3;
+        this.spawnRoadblock(p.vehicle);
+      }
       // cops get out when close
       for (const v of this.cars) {
         const d = Math.hypot(v.x - px, v.z - pz);

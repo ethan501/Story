@@ -79,10 +79,18 @@ export class Audio {
     this.amb.g.gain.value = 0.03;
     this.amb.src.connect(this.amb.f); this.amb.f.connect(this.amb.g); this.amb.g.connect(this.sfx);
     this.amb.src.start();
+    // rain
+    this.rainN = { src: ctx.createBufferSource(), f: ctx.createBiquadFilter(), g: ctx.createGain() };
+    this.rainN.src.buffer = buf; this.rainN.src.loop = true;
+    this.rainN.f.type = 'highpass'; this.rainN.f.frequency.value = 1200;
+    this.rainN.g.gain.value = 0;
+    this.rainN.src.connect(this.rainN.f); this.rainN.f.connect(this.rainN.g); this.rainN.g.connect(this.sfx);
+    this.rainN.src.start();
     // music scheduler
     this.step = 0; this.nextTime = ctx.currentTime + 0.1;
     this.musicTimer = setInterval(() => this.schedule(), 25);
   }
+  setRain(r) { if (this.rainN) this.rainN.g.gain.setTargetAtTime(r * 0.07, this.ctx.currentTime, 0.5); }
   setVolume(v) { this.volume = v; if (this.master) this.master.gain.value = v; }
 
   // ---------- helpers ----------

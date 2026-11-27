@@ -40,7 +40,8 @@ If mouse capture is blocked (for example inside an embedded frame), hold any mou
 - **Wanted system.** Five stars. Cops witness crimes, chase you through the street grid, box you in, get out and shoot or arrest you. SWAT trucks show up at four stars, and so does a helicopter with a searchlight that you can shoot down. Break line of sight long enough and the stars fade. A respray shop clears your record for $250.
 - **Weapons.** Fists, pistol, SMG, shotgun, assault rifle, rocket launcher and grenades, with aim assist, headshots and drive-by shooting. Buy them at Iron & Lead gun shops or find them around the city.
 - **Story.** Six jobs for two contacts, Ines at her garage and Dex at the docks: steal a sports car, collect a debt, deliver a hot package with the cops on your tail, win a street race, take back a truck from the Red Tide crew, and the final armored-truck heist and escape by boat.
-- **Side activities.** Taxi fares with tips and streak bonuses, 20 hidden packages, unique stunt jumps.
+- **Side activities.** Taxi fares with tips and streak bonuses (press T in a taxi), vigilante missions (press T in a police car), 20 hidden packages, unique stunt jumps.
+- **Weather.** Rain rolls in now and then: darker skies, shorter view distance, slippery roads. Police set up roadblocks at three stars and up.
 - **Radio.** Three procedurally composed stations (synthwave, hip-hop, island pop) play in cars.
 - **Saving.** Walk into the green **H** marker at your safehouse. Progress is also saved after each job.
 - **Phones and tablets.** On-screen controls, a compact landscape layout and a lower graphics preset.

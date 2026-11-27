@@ -598,6 +598,88 @@ class TaxiJob extends Mission {
   target() { return this.stage === 'pickup' ? { x: this.ped.x, z: this.ped.z, color: '#4da3ff' } : this.dropPos ? { ...this.dropPos, color: '#ffd34d' } : null; }
 }
 
+// ---------------------------------------------------------------------------
+// Side job: vigilante (in a police car)
+// ---------------------------------------------------------------------------
+class Vigilante extends Mission {
+  static id = 'vigilante'; static title = 'Vigilante'; static side = true;
+  start() {
+    this.level = 0; this.earned = 0;
+    this.game.hud.help('Take down the suspects before they escape. Press <b>T</b> to quit.');
+    this.next();
+  }
+  next() {
+    const g = this.game;
+    this.level++;
+    const q = this.pos();
+    let x = 0, z = 0;
+    for (let k = 0; k < 40; k++) {
+      const i = Math.floor(rand(0, 13)), j = Math.floor(rand(0, 13));
+      x = roadCoord(i); z = roadCoord(j);
+      const d = Math.hypot(x - q.x, z - q.z);
+      if (d > 120 && d < 260) break;
+    }
+    this.car = this.vehicle(pick(['muscle', 'sedan', 'suv', 'sports']), x, z, rand(0, 6.28), '#2b2b2b');
+    this.crooks = [];
+    const n = Math.min(3, 1 + Math.floor(this.level / 2));
+    const d = this.npc('gang', x, z); d.weapon = 'pistol';
+    g.npcs.putInVehicle(d, this.car);
+    this.crooks.push(d);
+    this.extra = n - 1; // passengers appear when the suspects bail out
+    new NavAI(g, this.car, { mode: 'flee', speedF: 0.65 + Math.min(0.25, this.level * 0.03), target: () => this.pos() });
+    this.timeLeft = 120;
+    this.bailed = false;
+    this.objective(`Level ${this.level}: take down the <b style="color:#ff4d4d">suspects</b>`);
+  }
+  update(dt) {
+    const g = this.game, v = this.pv;
+    if (g.input.hit('KeyT')) return this.end();
+    if (!v || v.type !== 'police') { this.offT = (this.offT || 0) + dt; g.hud.help('Get back in a police car!', 1); if (this.offT > 15) return this.end(); }
+    else this.offT = 0;
+    // suspects bail out of a wrecked car and fight
+    if (!this.bailed && (this.car.health < this.car.maxHealth * 0.35 || this.car.sinking || this.car.dead)) {
+      this.bailed = true;
+      for (let k = 0; k < this.extra; k++) {
+        const c = this.npc('gang', this.car.x - Math.cos(this.car.h) * 2, this.car.z + Math.sin(this.car.h) * 2 + k);
+        c.weapon = 'smg'; this.crooks.push(c);
+      }
+      for (const c of this.crooks) {
+        if (c.vehicle) g.npcs.exitVehicle(c, false);
+        c.hostile = true; c.state = 'attack'; c.target = this.p;
+      }
+    }
+    const alive = this.crooks.filter((c) => !c.dead);
+    this.blipList = this.bailed ? alive.map((c) => ({ x: c.x, z: c.z, color: '#ff4d4d', size: 7, edge: true })) : [{ x: this.car.x, z: this.car.z, color: '#ff4d4d', size: 9, edge: true }];
+    if (!alive.length) {
+      const pay = 250 * this.level;
+      g.addMoney(pay); g.audio.cash(); this.earned += pay;
+      g.hud.popup(`Suspects down +${formatMoney(pay)}`);
+      g.hud.counter(`VIGILANTE LVL <b>${this.level}</b> &nbsp; EARNED <b>${formatMoney(this.earned)}</b>`);
+      for (const vv of this.vehicles) { vv.persistent = false; }
+      for (const c of this.crooks) c.persistent = false;
+      this.vehicles = []; this.npcs = [];
+      this.next();
+      return;
+    }
+    if (!this.bailed && Math.hypot(this.car.x - this.pos().x, this.car.z - this.pos().z) > 420) return this.escape();
+  }
+  baseUpdate(dt) {
+    this.t += dt;
+    if (this.timeLeft != null) {
+      this.timeLeft -= dt;
+      this.game.hud.timer(this.timeLeft);
+      if (this.timeLeft <= 0) { this.escape(); return false; }
+    }
+    return true;
+  }
+  escape() { this.game.hud.help('The suspects got away.', 3); this.end(); }
+  end() {
+    this.game.hud.msg('VIGILANTE OVER', `Reached level ${this.level}, earned ${formatMoney(this.earned)}`, 3, '#4d8dff');
+    this.mm.endSide(this);
+  }
+  target() { const c = this.bailed ? this.crooks.find((x) => !x.dead) : null; return c ? { x: c.x, z: c.z, color: '#ff4d4d' } : { x: this.car.x, z: this.car.z, color: '#ff4d4d' }; }
+}
+
 export const STORY = [WheelsUp, Collections, HotPackage, NightRace, Dockside, Finale];
 
 export class MissionManager {
@@ -693,6 +775,10 @@ export class MissionManager {
     }
     // taxi side job
     if (p.vehicle && p.vehicle.type === 'taxi' && g.input.hit('KeyT')) this.start(TaxiJob);
+    if (p.vehicle && p.vehicle.type === 'police' && g.input.hit('KeyT')) {
+      if (g.police.level > 0) g.hud.help('Lose your wanted level first.', 2);
+      else this.start(Vigilante);
+    }
   }
   target() { return this.active ? this.active.target() : null; }
   blips() { return this.active ? this.active.blips() : []; }
