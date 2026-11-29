@@ -3,7 +3,7 @@ import { mulberry32, clamp } from './utils.js';
 import { rayAABB } from './physics.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
-  makeFacade, makeShopfront, makeWaterNormal, makeAdAtlas, makeBrickFacade, makeChainLink, makeFreewayTexture,
+  makeFacade, makeShopfront, makeWaterNormal, makeAdAtlas, makeBrickFacade, makeChainLink, makeFreewayTexture, makeRunwayTexture,
   makeWindowTextures, makeRoadTexture, makeConcreteTexture, makeGrassTexture,
   makeSandTexture, makeWoodTexture, makeGlowTexture,
 } from './textures.js';
@@ -18,6 +18,10 @@ export const LAND = HALF + 40; // 520
 export const WATER_Y = -1.1;
 
 export const roadCoord = (i) => -HALF + i * CELL;
+// Solano International: its own island south of the city, joined by a causeway.
+export const AIRPORT = { minX: -400, maxX: 400, minZ: 590, maxZ: 840 };
+export const CAUSEWAY = { minX: -10, maxX: 10, minZ: 505, maxZ: 595 };
+const inRect = (r, x, z) => x >= r.minX && x <= r.maxX && z >= r.minZ && z <= r.maxZ;
 export function blockBounds(bx, bz) {
   return {
     x0: roadCoord(bx) + ROAD / 2, x1: roadCoord(bx + 1) - ROAD / 2,
@@ -328,6 +332,7 @@ export class World {
   // ---------- terrain queries ----------
   isWater(x, z) {
     if (Math.abs(x) <= LAND && Math.abs(z) <= LAND) return false;
+    if (inRect(AIRPORT, x, z) || inRect(CAUSEWAY, x, z)) return false;
     if (x > LAND && x <= 580 && z >= -LAND && z <= 0) return false; // beach
     for (const p of this.piers) if (x >= p.minX && x <= p.maxX && z >= p.minZ && z <= p.maxZ) return false;
     return true;
@@ -382,6 +387,8 @@ export class World {
   }
   districtAt(x, z) {
     if (Math.abs(fwyLateral(x, z)) < 8) return 'Solano Freeway';
+    if (inRect(AIRPORT, x, z)) return 'Solano International';
+    if (inRect(CAUSEWAY, x, z)) return 'Airport Causeway';
     if (this.isWater(x, z)) return 'Port Solano Bay';
     const bx = Math.floor((x + HALF) / CELL), bz = Math.floor((z + HALF) / CELL);
     if (bx < 0 || bz < 0 || bx >= N || bz >= N) return x > HALF ? (z < 0 ? 'Coral Beach' : 'The Docks') : 'Island Edge';
@@ -1013,6 +1020,7 @@ export class World {
     this.landmarks.push({ kind: 'ferris', x: 662, z: -250 });
     this.addCollider({ minX: 657, maxX: 667, minZ: -262, maxZ: -238, maxY: 50, type: 'building' });
     this.landmarks.push({ kind: 'lighthouse', x: 566, z: -498 });
+    this.buildAirport({ walk, grass, plain, gls, neon, wood });
     this.addCollider({ minX: 562, maxX: 570, minZ: -502, maxZ: -494, maxY: 34, type: 'building' });
 
     // ---- hidden packages ----
@@ -1275,6 +1283,7 @@ export class World {
         concrete.idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
         // barrier on top (inner one opens up where the freeway meets the ground)
         if (side < 0 && a.y < 1.2 && b.y < 1.2) continue;
+        if (side > 0 && a.y < 1.2 && b.y < 1.2 && a.z > 0 && Math.abs(a.x) < 18) continue; // causeway exit
         const bi = half - 0.45;
         const cax = a.x + a.ox * bi * side, caz = a.z + a.oz * bi * side, cbx = b.x + b.ox * bi * side, cbz = b.z + b.oz * bi * side;
         const bb = concrete.count;
@@ -1309,9 +1318,85 @@ export class World {
     this.fwyPath = smp;
   }
 
+  buildAirport({ walk, grass, plain, gls, neon }) {
+    const A = AIRPORT, CW = CAUSEWAY;
+    // land + causeway
+    walk.box(A.minX, A.maxX, -4, CURB, A.minZ, A.maxZ, C('#8fa070'), null);
+    grass.plane(A.minX, A.maxX, A.minZ, A.maxZ, CURB + 0.005, C('#ffffff'), 8);
+    walk.box(CW.minX, CW.maxX, -4, CURB, CW.minZ, CW.maxZ, C('#9a958c'), null);
+    plain.box(CW.minX + 1, CW.maxX - 1, CURB, CURB + 0.01, CW.minZ, CW.maxZ, C('#36373b'));
+    for (let z = CW.minZ; z < CW.maxZ; z += 6) plain.box(-0.1, 0.1, CURB + 0.01, CURB + 0.02, z, z + 3, C('#e8c547'));
+    for (const sx of [CW.minX, CW.maxX - 0.4]) {
+      plain.box(sx, sx + 0.4, CURB, CURB + 1.0, CW.minZ, CW.maxZ, C('#d6d1c6'));
+      this.addCollider({ minX: sx, maxX: sx + 0.4, minZ: CW.minZ + 12, maxZ: CW.maxZ, maxY: 1.2, type: 'barrier' });
+    }
+    // landside road, parking, terminal
+    const asphalt = C('#37383c'), concrete = C('#a6a49c');
+    plain.box(-280, 12, CURB, CURB + 0.01, 590, 600, asphalt);
+    walk.plane(20, 130, 590, 622, CURB + 0.01, C('#6e6e72'));
+    for (let x = 25; x < 128; x += 5.5) for (const z of [600, 614]) { plain.box(x - 0.05, x + 0.05, CURB + 0.01, CURB + 0.02, z - 3, z + 3, C('#eee')); if (Math.random() < 0.6) this.parkedSpots.push({ x: x + 2.7, z, h: z < 607 ? Math.PI : 0 }); }
+    gls.box(-260, -40, CURB, 15, 602, 622, C('#7fa3c0'), { su: 18, sv: 22, ou: 0, ov: 0 });
+    plain.box(-266, -34, 15, 16.2, 597, 627, C('#e8e8ea'));
+    for (let x = -255; x <= -45; x += 15) plain.box(x - 0.3, x + 0.3, CURB, 15, 597.5, 598.1, C('#d8d8da'));
+    this.addCollider({ minX: -260, maxX: -40, minZ: 602, maxZ: 622, maxY: 16, type: 'building' });
+    this.landmarks.push({ kind: 'airsign', x: -150, y: 16.2, z: 597 });
+    // jet bridges
+    for (const x of [-220, -160, -100]) { plain.box(x - 1.5, x + 1.5, 4, 7, 622, 636, C('#c8c8cc')); this.addCollider({ minX: x - 1.5, maxX: x + 1.5, minZ: 622, maxZ: 636, minY: 3.6, maxY: 7.2, type: 'building' }); }
+    // apron, taxiway, runway
+    walk.plane(-300, 130, 626, 682, CURB + 0.01, concrete);
+    plain.box(-370, 370, CURB, CURB + 0.012, 684, 698, asphalt);
+    for (let x = -370; x < 370; x += 10) plain.box(x, x + 6, CURB + 0.012, CURB + 0.02, 690.8, 691.2, C('#e8c547'));
+    for (const x of [-300, 0, 300]) { plain.box(x - 7, x + 7, CURB, CURB + 0.012, 698, 706, asphalt); }
+    this.runway = { minX: -370, maxX: 370, minZ: 705, maxZ: 735 };
+    // helipad
+    plain.box(-345, -305, CURB, CURB + 0.3, 622, 662, C('#5a5a5e'));
+    this.landmarks.push({ kind: 'helipad', x: -325, y: CURB + 0.31, z: 642 });
+    // hangars + control tower
+    for (const hx of [160, 215, 270]) {
+      plain.box(hx - 24, hx + 24, CURB, 3, 600, 650, C('#8e9296'));
+      this.landmarks.push({ kind: 'hangar', x: hx, z: 625 });
+      this.addCollider({ minX: hx - 24, maxX: hx + 24, minZ: 600, maxZ: 650, maxY: 24, type: 'building' });
+    }
+    this.landmarks.push({ kind: 'tower', x: 95, z: 640 });
+    this.addCollider({ minX: 91, maxX: 99, minZ: 636, maxZ: 644, maxY: 46, type: 'building' });
+    // runway edge lights
+    this.airLights = [];
+    for (let x = -370; x <= 370; x += 30) for (const z of [704, 736]) this.airLights.push({ x, z });
+    for (let k = 1; k <= 6; k++) for (const sx of [-1, 1]) this.airLights.push({ x: sx * (370 + k * 12), z: 720 });
+    this.planeSlots = [
+      { type: 'skylark', x: -240, z: 650, h: 0 }, { type: 'skylark', x: -205, z: 650, h: 0 },
+      { type: 'vortex', x: -160, z: 654, h: 0 }, { type: 'albatross', x: -70, z: 655, h: 0 },
+      { type: 'hornet', x: -325, z: 642, h: Math.PI / 2 },
+    ];
+    this.locations.airport = { x: 0, z: 600, name: 'Solano International', icon: '✈', color: '#9fd3ff' };
+  }
+
   // Landmarks and one-off set pieces that need their own meshes / animation.
   buildLandmarks() {
     const scene = this.scene;
+    const MAT_GLASS = () => new THREE.MeshPhysicalMaterial({ color: '#16222c', metalness: 0.3, roughness: 0.05, envMapIntensity: 1.6 });
+    if (this.runway) {
+      const R = this.runway, t = makeRunwayTexture();
+      t.repeat.set(1, (R.maxX - R.minX) / 120);
+      const geo = new THREE.PlaneGeometry(R.maxZ - R.minZ, R.maxX - R.minX);
+      geo.rotateX(-Math.PI / 2); geo.rotateY(Math.PI / 2);
+      const m = new THREE.Mesh(geo, this.runwayMat = new THREE.MeshStandardMaterial({ map: t, roughness: 0.85 }));
+      m.position.set((R.minX + R.maxX) / 2, CURB + 0.02, (R.minZ + R.maxZ) / 2); m.receiveShadow = true;
+      scene.add(m);
+      // threshold piano keys
+      const keys = new THREE.MeshStandardMaterial({ color: '#ececec', roughness: 0.7 });
+      for (const ex of [R.minX + 6, R.maxX - 18]) for (let k = 0; k < 8; k++) {
+        const kz = R.minZ + 3 + k * 3.2;
+        const km = new THREE.Mesh(new THREE.PlaneGeometry(12, 1.6).rotateX(-Math.PI / 2), keys);
+        km.position.set(ex + 6, CURB + 0.03, kz); scene.add(km);
+      }
+      const L = this.airLights;
+      this.airLightMat = new THREE.MeshBasicMaterial({ color: '#ffffff' });
+      const im = new THREE.InstancedMesh(new THREE.BoxGeometry(0.5, 0.35, 0.5), this.airLightMat, L.length);
+      const m4 = new THREE.Matrix4();
+      L.forEach((p, i) => { m4.makeTranslation(p.x, CURB + 0.2, p.z); im.setMatrixAt(i, m4); });
+      scene.add(im);
+    }
     const std = (color, rough = 0.6, metal = 0, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal, ...extra });
     const add = (geo, mat, x, y, z, shadow = true) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = shadow; m.receiveShadow = true; scene.add(m); return m; };
     this.animated = [];
@@ -1394,6 +1479,38 @@ export class World {
         }
         bulbs.count = bi; wheel.add(bulbs);
         this.animated.push({ kind: 'wheel', obj: wheel, speed: 0.06 });
+      } else if (l.kind === 'hangar') {
+        const roof = new THREE.CylinderGeometry(24, 24, 50, 32, 1, true, -Math.PI / 2, Math.PI);
+        roof.rotateX(Math.PI / 2);
+        const m = add(roof, std('#c4c9ce', 0.4, 0.7, { side: THREE.DoubleSide }), l.x, 3, l.z);
+        m.scale.y = 0.85;
+        add(new THREE.CircleGeometry(24, 32, 0, Math.PI), std('#9aa0a6', 0.6, 0.5, { side: THREE.DoubleSide }), l.x, 3, l.z - 25).scale.y = 0.85;
+        const door = add(new THREE.PlaneGeometry(40, 17), std('#3a3f45', 0.5, 0.6, { side: THREE.DoubleSide }), l.x, 11.5, l.z + 25.05);
+        door.receiveShadow = false;
+      } else if (l.kind === 'tower') {
+        add(new THREE.CylinderGeometry(2.6, 3.4, 36, 16), std('#e6e4de', 0.5, 0.1), l.x, CURB + 18, l.z);
+        add(new THREE.CylinderGeometry(6, 4.2, 6, 16), MAT_GLASS(), l.x, CURB + 39, l.z);
+        add(new THREE.CylinderGeometry(6.6, 6.6, 0.8, 16), std('#3a3f45', 0.5, 0.6), l.x, CURB + 42.4, l.z);
+        add(new THREE.CylinderGeometry(0.15, 0.15, 6, 6), std('#d0d0d0', 0.3, 0.8), l.x, CURB + 45.8, l.z);
+        this.towerBeacon = add(new THREE.SphereGeometry(0.4, 8, 6), new THREE.MeshBasicMaterial({ color: new THREE.Color(3, 0.2, 0.2) }), l.x, CURB + 49, l.z, false);
+      } else if (l.kind === 'airsign') {
+        const c = document.createElement('canvas'); c.width = 1024; c.height = 128;
+        const g = c.getContext('2d');
+        g.fillStyle = '#0d2a4a'; g.fillRect(0, 0, 1024, 128);
+        g.fillStyle = '#ffffff'; g.font = 'bold 84px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+        g.fillText('SOLANO INTERNATIONAL', 512, 68);
+        const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+        const m = add(new THREE.PlaneGeometry(64, 8), new THREE.MeshStandardMaterial({ map: t, emissiveMap: t, emissive: new THREE.Color('#ffffff'), emissiveIntensity: 0.4 }), l.x, l.y + 4.2, l.z - 0.1, false);
+        m.rotation.y = Math.PI;
+        this.airSignMat = m.material;
+      } else if (l.kind === 'helipad') {
+        const c = document.createElement('canvas'); c.width = 256; c.height = 256;
+        const g = c.getContext('2d');
+        g.fillStyle = '#4a4a4e'; g.fillRect(0, 0, 256, 256);
+        g.strokeStyle = '#f2f2f2'; g.lineWidth = 10; g.beginPath(); g.arc(128, 128, 100, 0, Math.PI * 2); g.stroke();
+        g.fillStyle = '#f2f2f2'; g.font = 'bold 150px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('H', 128, 136);
+        const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+        add(new THREE.PlaneGeometry(36, 36).rotateX(-Math.PI / 2), std('#ffffff', 0.8, 0, { map: t }), l.x, l.y + 0.01, l.z, false);
       } else if (l.kind === 'lighthouse') {
         const H = 30;
         const geo = new THREE.CylinderGeometry(2.0, 3.0, H, 16, 10);
@@ -1479,6 +1596,8 @@ export class World {
     if (this.ferrisBulbMat) { const b = 0.4 + f * 2.6; this.ferrisBulbMat.color.setRGB(b, b * 0.85, b * 0.6); }
     if (this.arenaLedMat) this.arenaLedMat.color.setRGB(0.3 + f * 0.6, 0.9 + f * 1.4, 1.2 + f * 1.8);
     if (this.lighthouseBeam) this.lighthouseBeam.visible = f > 0.3;
+    if (this.airLightMat) this.airLightMat.color.setRGB(0.8 + f * 2.5, 0.8 + f * 2.2, 0.7 + f * 1.4);
+    if (this.airSignMat) this.airSignMat.emissiveIntensity = 0.3 + f * 1.2;
     if (this.lighthouseLamp) this.lighthouseLamp.material.color.setScalar(0.9 + f * 2.5);
   }
 
@@ -1493,11 +1612,12 @@ export class World {
       else if (a.kind === 'jet') a.obj.scale.y = 3 + Math.sin(this.t * 2 + a.phase) * 1.2;
     }
     if (this.lighthouseBeam && this.lighthouseBeam.visible) this.lighthouseBeam.rotation.y += dt * 0.8;
+    if (this.towerBeacon) this.towerBeacon.visible = Math.floor(this.t * 1.2) % 2 === 0;
   }
 
   // Top-down map image for minimap / full map. 1px = 1m scaled.
   buildMapCanvas() {
-    const S = 1024, ext = 640; // map covers [-640, 640]
+    const S = 1280, ext = 880; // map covers [-640, 640]
     const c = document.createElement('canvas'); c.width = c.height = S;
     const g = c.getContext('2d');
     const k = S / (ext * 2);
@@ -1526,6 +1646,13 @@ export class World {
       if (c2.type !== 'building' && c2.type !== 'container') continue;
       g.fillRect(X(c2.minX), Z(c2.minZ), Math.max(1, (c2.maxX - c2.minX) * k), Math.max(1, (c2.maxZ - c2.minZ) * k));
     }
+    // airport island
+    g.fillStyle = '#4a5a40'; g.fillRect(X(AIRPORT.minX), Z(AIRPORT.minZ), (AIRPORT.maxX - AIRPORT.minX) * k, (AIRPORT.maxZ - AIRPORT.minZ) * k);
+    g.fillStyle = '#8a8a8a'; g.fillRect(X(CAUSEWAY.minX), Z(CAUSEWAY.minZ), (CAUSEWAY.maxX - CAUSEWAY.minX) * k, (CAUSEWAY.maxZ - CAUSEWAY.minZ) * k);
+    g.fillStyle = '#9a9890'; g.fillRect(X(-300), Z(626), 430 * k, 56 * k);
+    g.fillStyle = '#2a2a2e'; g.fillRect(X(-370), Z(705), 740 * k, 30 * k); g.fillRect(X(-370), Z(684), 740 * k, 14 * k);
+    g.fillStyle = '#e0e0e0'; g.fillRect(X(-370), Z(719.5), 740 * k, 1);
+    g.fillStyle = '#2f343c'; g.fillRect(X(-260), Z(602), 220 * k, 20 * k);
     // hill shading
     for (let z = -500; z < -60; z += 6) for (let x = -500; x < -60; x += 6) {
       const h = terrainH(x, z);

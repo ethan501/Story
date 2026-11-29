@@ -25,7 +25,19 @@ export class CameraRig {
     let fovT = 70;
     let rightOff = 0;
     const v = p.vehicle;
-    if (v) {
+    if (v && v.isAircraft) {
+      this.pitch = clamp(this.pitch, -0.8, 1.2);
+      this.target.set(v.x, v.y + v.spec.hgt * 0.8, v.z);
+      this.dist = 9 + v.spec.len * 0.9;
+      // follow the flight path when the mouse is idle
+      if (this.idle > 0.6) {
+        const along = v.v > 3 ? Math.atan2(v.vx, v.vz) : v.h;
+        this.yaw += angleDiff(this.yaw, v.grounded ? v.h : along) * Math.min(1, dt * 2.5);
+        const wantPitch = v.grounded ? 0.18 : clamp(0.16 - v.pitch * 0.6, -0.5, 0.9);
+        this.pitch += (wantPitch - this.pitch) * Math.min(1, dt * 2);
+      }
+      fovT = 68 + clamp(v.v - 30, 0, 80) * 0.15;
+    } else if (v) {
       this.pitch = clamp(this.pitch, -0.15, 1.1);
       this.target.set(v.x, v.y + Math.max(1.6, v.spec.hgt + 0.3), v.z);
       this.dist = 5.5 + v.spec.len * 0.75;

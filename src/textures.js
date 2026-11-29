@@ -423,3 +423,18 @@ export function makeFreewayTexture() {
   for (let y = 0; y < H; y += 64) { g.fillRect(3.6 * m, y, 0.15 * m, 30); g.fillRect(10.3 * m, y, 0.15 * m, 30); }
   return finish(c);
 }
+
+// Runway: 30m across U, 120m per tile along V. Edge lines, dashed centreline, touchdown bars.
+export function makeRunwayTexture() {
+  const W = 256, H = 1024, c = makeCanvas(W, H), g = c.getContext('2d');
+  const rnd = mulberry32(17);
+  g.fillStyle = '#2f3034'; g.fillRect(0, 0, W, H);
+  for (let i = 0; i < 9000; i++) { const v = 38 + rnd() * 26 | 0; g.fillStyle = rgb(v, v, v + 2); g.fillRect(rnd() * W, rnd() * H, 2, 2); }
+  for (let i = 0; i < 14; i++) { g.fillStyle = 'rgba(15,15,15,0.35)'; g.fillRect(W * 0.3 + rnd() * W * 0.4, rnd() * H, 6 + rnd() * 10, 60 + rnd() * 120); } // tyre marks
+  const m = W / 30;
+  g.fillStyle = '#ececec';
+  g.fillRect(0.6 * m, 0, 0.5 * m, H); g.fillRect(W - 1.1 * m, 0, 0.5 * m, H);
+  for (let y = 0; y < H; y += 256) g.fillRect(W / 2 - 0.45 * m, y, 0.9 * m, 128);
+  for (const sx of [-1, 1]) for (let y = 300; y < 700; y += 100) g.fillRect(W / 2 + sx * 6 * m - 1.2 * m, y, 2.4 * m, 50);
+  return finish(c);
+}

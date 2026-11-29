@@ -117,7 +117,12 @@ export class HUD {
     $('crosshair').classList.toggle('aim', p.aiming);
     // speedo
     const sp = $('speedo');
-    if (p.vehicle) {
+    if (p.vehicle && p.vehicle.isAircraft) {
+      const v = p.vehicle;
+      sp.style.display = 'block';
+      const thr = v.spec.kind === 'heli' ? '' : `<div class="fl">THR ${Math.round(v.thr * 100)}%</div>`;
+      sp.innerHTML = `${Math.round(Math.hypot(v.vx, v.vy, v.vz) * 3.6)}<small> km/h</small><div class="fl">ALT ${Math.max(0, Math.round(v.altitude))} m</div>${thr}<div class="vhp"><div style="width:${clamp(v.health / v.maxHealth, 0, 1) * 100}%"></div></div>`;
+    } else if (p.vehicle) {
       sp.style.display = 'block';
       sp.innerHTML = `${Math.round(Math.abs(p.vehicle.forwardSpeed) * 3.6)}<small> km/h</small><div class="vhp"><div style="width:${clamp(p.vehicle.health / p.vehicle.maxHealth, 0, 1) * 100}%"></div></div>`;
     } else sp.style.display = 'none';

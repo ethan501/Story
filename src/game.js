@@ -15,6 +15,7 @@ import { Player } from './player.js';
 import { CameraRig } from './camera.js';
 import { TrafficLights } from './lights.js';
 import { Weather } from './weather.js';
+import { Aircraft } from './aircraft.js';
 import { RenderPipeline } from './render.js';
 import { rand, pick, clamp, formatMoney, lerp } from './utils.js';
 
@@ -91,6 +92,8 @@ export class Game {
     this.Vehicle = Vehicle; // handy for debugging from the console
 
     this.setupWorldStuff();
+    this.Aircraft = Aircraft;
+    this.spawnAircraft();
     if (this.input.isTouch) setupTouch(this.input, document.getElementById('ui'));
     addEventListener('resize', () => this.onResize());
     this.setupMenus();
@@ -181,6 +184,15 @@ export class Game {
     for (let i = 0; i < 6; i++) this.pickups.spawn('armor', ...this.randomSidewalk(), 0, { respawn: 400 });
     for (let i = 0; i < 8; i++) this.pickups.spawn('health', ...this.randomSidewalk(), 0, { respawn: 300 });
     this.spawnPackages();
+  }
+  // Planes and a helicopter parked at Solano International; destroyed ones come back when you're away.
+  spawnAircraft() {
+    for (const slot of this.world.planeSlots || []) {
+      if (slot.v && !slot.v.removed && !slot.v.dead) continue;
+      const a = new Aircraft(this, slot.type, slot.x, slot.z, slot.h);
+      a.airportSlot = slot; slot.v = a;
+      this.vehicles.push(a);
+    }
   }
   spawnPackages() {
     for (const p of this.pickups.list.filter((p) => p.type === 'package' && p.hidden)) this.scene.remove(p.grp);
@@ -402,6 +414,17 @@ export class Game {
     }, 3500);
   }
   onEnterVehicle(v) {
+    if (v.isAircraft) {
+      this.hud.help(v.spec.kind === 'heli'
+        ? '<b>Shift</b> climb, <b>Space</b> descend, <b>W/S</b> tilt forward/back, <b>A/D</b> turn. <b>F</b> to jump out.'
+        : '<b>Shift</b> throttle up, <b>Space</b> throttle down / brake, <b>A/D</b> roll (steer on the ground), <b>S</b> pull up, <b>W</b> nose down. Take off from the runway. <b>F</b> bails out with a parachute.', 9);
+      if (v.airportSlot && !v.stolen) {
+        v.stolen = true;
+        this.hud.subtitle('Unauthorized aircraft movement on the apron. Security is on the way!', 3.5, 'Tower');
+        this.police.setLevel(Math.max(1, this.police.level));
+      }
+      return;
+    }
     if (v.type === 'taxi' && !this.missions.active) this.hud.help('Press <b>T</b> (or JOB) to start taxi fares.', 4);
     else if (v.type === 'police' && !this.missions.active) this.hud.help('Press <b>T</b> (or JOB) for vigilante missions, <b>G</b> to toggle the siren.', 4);
     const st = this.audio.currentStation();
@@ -420,6 +443,7 @@ export class Game {
     const L = this.world.locations;
     for (const key of ['ines', 'dex']) if (this.missions.giverMarkers[key]) out.push({ x: L[key].x, z: L[key].z, color: '#ffb000', icon: key === 'ines' ? 'I' : 'D', size: 7, edge: true });
     out.push({ x: L.safehouse.x, z: L.safehouse.z, color: '#3ddc84', icon: 'H', size: 6 });
+    if (L.airport) out.push({ x: L.airport.x, z: L.airport.z + 40, color: '#9fd3ff', icon: '✈', size: 7, edge: full });
     if (full || this.police.level === 0) {
       out.push({ x: L.gunshop.x, z: L.gunshop.z, color: '#e0e0e0', icon: 'G', size: 6 }, { x: L.gunshop2.x, z: L.gunshop2.z, color: '#e0e0e0', icon: 'G', size: 6 });
       out.push({ x: L.hospital.x, z: L.hospital.z, color: '#ff4d6d', icon: '+', size: 6 }, { x: L.police.x, z: L.police.z, color: '#4d8dff', icon: 'P', size: 6 });
@@ -479,6 +503,14 @@ export class Game {
           this.vehicles.push(v);
         }
       }
+    }
+    // put destroyed aircraft back once the player is far from the airport
+    if (Math.hypot(px, pz - 700) > 500) {
+      for (const slot of this.world.planeSlots || []) if (slot.v && (slot.v.dead || slot.v.removed) && slot.v !== p.vehicle) {
+        if (!slot.v.removed) { slot.v.remove(); this.vehicles.splice(this.vehicles.indexOf(slot.v), 1); }
+        slot.v = null;
+      }
+      this.spawnAircraft();
     }
     // parked cars near the player
     for (const s of this.world.parkedSpots) {
@@ -556,7 +588,7 @@ export class Game {
   // ---------------------------------------------------------------- stunts
   updateStunts(dt) {
     const v = this.player.vehicle;
-    if (!v) { this.stunt = null; return; }
+    if (!v || v.isAircraft) { this.stunt = null; return; }
     const w = this.world;
     if (v.grounded) {
       if (this.stunt && this.stunt.air > 1.0) {

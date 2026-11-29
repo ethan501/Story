@@ -139,7 +139,8 @@ export class Player {
     if (v.ai) { v.ai = null; }
     const s = v.spec;
     v.model.add(this.m.root);
-    this.m.root.position.set(s.wid * 0.22, s.hgt > 2 ? 0.28 : Math.min(-0.32, s.hgt - 1.78), s.len * (s.cabin[1] + 0.02));
+    if (v.seat) this.m.root.position.set(v.seat[0], v.seat[1], v.seat[2]);
+    else this.m.root.position.set(s.wid * 0.22, s.hgt > 2 ? 0.28 : Math.min(-0.32, s.hgt - 1.78), s.len * (s.cabin[1] + 0.02));
     this.m.root.rotation.set(0, 0, 0);
     animateHuman(this.m, 0.016, 0, { seated: true });
     this.aiming = false;
@@ -171,7 +172,11 @@ export class Player {
     this.x = pos.x; this.z = pos.z; this.y = Math.max(v.y, g.world.groundHeight(this.x, this.z, v.y));
     this.h = v.h;
     this.vx = fast ? v.vx * 0.5 : 0; this.vz = fast ? v.vz * 0.5 : 0; this.vy = 0;
-    if (fast && !force) {
+    if (v.isAircraft && !v.grounded) {
+      this.x = v.x; this.z = v.z; this.y = v.y - 2; this.vx = v.vx * 0.4; this.vz = v.vz * 0.4; this.vy = 0;
+      this.grounded = false;
+      g.hud.help('Bailed out! Your parachute opens automatically.', 3);
+    } else if (fast && !force) {
       this.knocked = 1.0;
       this.damage(Math.min(30, v.speed * 0.8));
     }
@@ -182,6 +187,19 @@ export class Player {
     const v = this.vehicle, g = this.game;
     if (v.dead && v.exploded) { this.exitVehicle(true); return; }
     if (v.sinking > 1.2) { this.exitVehicle(true); return; }
+    if (v.isAircraft) {
+      // planes: W/S pitch (stick), A/D roll, Shift throttle up, Space throttle down
+      // helicopter: W/S tilt, A/D turn, Shift climb, Space descend
+      const up = input.down('ShiftLeft') || input.down('ShiftRight') || input.joy.run ? 1 : 0;
+      const down = input.down('Space') ? 1 : 0;
+      if (v.spec.kind === 'heli') { v.ctl.pitch = input.axisY(); v.ctl.roll = input.axisX(); v.ctl.lift = up - down; }
+      else { v.ctl.pitch = -input.axisY(); v.ctl.roll = input.axisX(); v.ctl.throttle = up - down; }
+      if (input.hit('KeyR')) g.audio.nextStation();
+      if (input.hit('KeyF')) { this.exitVehicle(); return; }
+      this.x = v.x; this.z = v.z; this.y = v.y;
+      this.speed = v.speed;
+      return;
+    }
     const thr = input.axisY();
     v.ctl.throttle = thr;
     v.ctl.steer = -input.axisX();
@@ -232,6 +250,18 @@ export class Player {
     // jump
     if (input.hit('Space') && this.grounded && !this.swimming) { this.vy = 6.2; this.grounded = false; }
     this.vy -= 20 * dt;
+    // parachute: opens automatically when falling from high up
+    const below = this.y - world.groundHeight(this.x, this.z, this.y);
+    if (!this.chute && !this.grounded && this.vy < -9 && below > 14) {
+      this.chute = new THREE.Mesh(new THREE.SphereGeometry(3.2, 16, 8, 0, Math.PI * 2, 0, Math.PI * 0.42), new THREE.MeshStandardMaterial({ color: '#ff6a1a', side: THREE.DoubleSide, roughness: 0.7 }));
+      this.chute.position.y = 6; this.chute.scale.y = 0.55; this.m.root.add(this.chute);
+      g.audio.swing();
+    }
+    if (this.chute) {
+      this.vy = Math.max(this.vy, -4.5);
+      this.vx += (mx * 9 - this.vx) * Math.min(1, dt * 1.5); this.vz += (mz * 9 - this.vz) * Math.min(1, dt * 1.5);
+      if (below < 0.4 || this.swimming) { this.m.root.remove(this.chute); this.chute = null; }
+    }
     this.x += this.vx * dt; this.z += this.vz * dt; this.y += this.vy * dt;
     // world collisions
     for (const c of world.query(this.x, this.z, 1)) {

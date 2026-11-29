@@ -206,7 +206,16 @@ export class Audio {
     const g = this.game, p = g.player, ctx = this.ctx, now = ctx.currentTime;
     const v = p.vehicle;
     // engine
-    if (v && !v.dead) {
+    if (v && !v.dead && v.isAircraft) {
+      const heli = v.spec.kind === 'heli';
+      const load = heli ? 0.6 + Math.abs(v.ctl.lift || 0) * 0.3 : 0.3 + v.thr * 0.7;
+      const base = v.type === 'vortex' ? 95 : heli ? 32 : 44;
+      this.eng.o1.frequency.setTargetAtTime(base * (1 + load), now, 0.1);
+      this.eng.o2.frequency.setTargetAtTime(base * (1 + load) * (heli ? 0.25 : 0.5), now, 0.1);
+      this.eng.f.frequency.setTargetAtTime(400 + load * (v.type === 'vortex' ? 2600 : 900), now, 0.1);
+      this.eng.g.gain.setTargetAtTime(0.07 + load * 0.08, now, 0.1);
+      this.skid.g.gain.setTargetAtTime(0, now, 0.05);
+    } else if (v && !v.dead) {
       const sp = Math.abs(v.forwardSpeed);
       const gear = Math.min(4, Math.floor(sp / 14));
       const rpm = 0.25 + ((sp - gear * 14) / 14) * 0.6 + Math.abs(v.ctl.throttle) * 0.15;
