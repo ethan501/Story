@@ -15,6 +15,7 @@ import { Player } from './player.js';
 import { CameraRig } from './camera.js';
 import { TrafficLights } from './lights.js';
 import { Weather } from './weather.js';
+import { RenderPipeline } from './render.js';
 import { rand, pick, clamp, formatMoney, lerp } from './utils.js';
 
 const SAVE_KEY = 'solanoHeat.save.v1';
@@ -39,27 +40,26 @@ export class Game {
     renderer.setSize(innerWidth, innerHeight);
     renderer.shadowMap.enabled = high;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.05;
     renderer.domElement.id = 'game';
     container.prepend(renderer.domElement);
 
     const scene = this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.3, 1600);
-    scene.fog = new THREE.Fog('#a9d0f5', high ? 180 : 120, high ? 700 : 450);
+    scene.fog = new THREE.Fog('#a9d0f5', high ? 260 : 160, high ? 950 : 600);
     this.hemi = new THREE.HemisphereLight('#cfe6ff', '#5a5040', 0.9);
     scene.add(this.hemi);
     this.sun = new THREE.DirectionalLight('#fff3e0', 2.2);
     this.sun.castShadow = high;
     this.sun.shadow.mapSize.set(2048, 2048);
     const sc = this.sun.shadow.camera;
-    sc.left = -90; sc.right = 90; sc.top = 90; sc.bottom = -90; sc.near = 10; sc.far = 500;
-    this.sun.shadow.bias = -0.0005;
+    sc.left = -120; sc.right = 120; sc.top = 120; sc.bottom = -120; sc.near = 10; sc.far = 600;
+    this.sun.shadow.bias = -0.0004;
+    this.sun.shadow.radius = 3;
     this.sun.shadow.normalBias = 0.05;
     scene.add(this.sun, this.sun.target);
     this.buildSky();
 
-    this.world = new World(scene);
+    this.world = new World(scene, this.quality);
     this.lights = new TrafficLights(this);
     this.headlightMat = new THREE.MeshBasicMaterial({ map: this.world.glowTex, color: '#fff2c8', transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false });
     this.effects = new Effects(scene, this.world.glowTex);
@@ -102,24 +102,7 @@ export class Game {
 
   // ---------------------------------------------------------------- sky
   buildSky() {
-    const geo = new THREE.SphereGeometry(1400, 32, 16);
-    this.skyU = {
-      top: { value: new THREE.Color('#3a7bd5') }, horizon: { value: new THREE.Color('#a9d0f5') },
-      bottom: { value: new THREE.Color('#6a8aa5') }, sunDir: { value: new THREE.Vector3(0, 1, 0) },
-      sunCol: { value: new THREE.Color('#fff2c0') }, night: { value: 0 },
-    };
-    const mat = new THREE.ShaderMaterial({
-      side: THREE.BackSide, depthWrite: false, fog: false, uniforms: this.skyU,
-      vertexShader: 'varying vec3 vP; void main(){ vP = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
-      fragmentShader: `uniform vec3 top; uniform vec3 horizon; uniform vec3 bottom; uniform vec3 sunDir; uniform vec3 sunCol; uniform float night; varying vec3 vP;
-        void main(){ float h = vP.y; vec3 c = h > 0.0 ? mix(horizon, top, pow(min(1.0,h*1.6), 0.7)) : mix(horizon, bottom, min(1.0, -h*4.0));
-          float s = max(0.0, dot(vP, normalize(sunDir)));
-          c += sunCol * (pow(s, 600.0) * 3.0 + pow(s, 12.0) * 0.25) * (1.0 - night*0.7);
-          gl_FragColor = vec4(c, 1.0); }`,
-    });
-    this.sky = new THREE.Mesh(geo, mat);
-    this.sky.renderOrder = -1;
-    this.scene.add(this.sky);
+    this.pipeline = new RenderPipeline(this);
     // stars
     const pts = [];
     for (let i = 0; i < 1500; i++) {
@@ -140,36 +123,34 @@ export class Game {
     const sh = sunDir.y;
     const day = THREE.MathUtils.smoothstep(sh, -0.1, 0.25);
     const night = 1 - day;
-    const sunset = Math.exp(-Math.pow((sh - 0.03) * 5, 2));
+    const sunset = Math.exp(-Math.pow((sh - 0.06) * 5, 2));
+    const rain = this.weather ? this.weather.rain : 0;
     this.nightFactor = night;
     const C = (h) => new THREE.Color(h);
-    const top = C('#0a0f24').lerp(C('#2f6fd0'), day);
-    const hor = C('#141a33').lerp(C('#a9d0f5'), day).lerp(C('#ff9a5c'), sunset * 0.65);
-    this.skyU.top.value.copy(top);
-    this.skyU.horizon.value.copy(hor);
-    this.skyU.bottom.value.copy(hor).multiplyScalar(0.6);
-    this.skyU.sunDir.value.copy(sunDir);
-    this.skyU.night.value = night;
-    this.scene.fog.color.copy(hor);
-    this.starMat.opacity = Math.max(0, night - 0.3) * 1.2;
+    this.pipeline.setSun(sunDir, night, rain);
+    if (this.started || this.titleT !== undefined) this.pipeline.updateEnv(dt || 0.016);
+    // haze colour that blends buildings into the sky near the horizon
+    const fog = C('#0d1324').lerp(C('#8fb0d4'), day).lerp(C('#f2b48a'), sunset * 0.7).lerp(C('#7d8790').multiplyScalar(1 - night * 0.8), rain * 0.8);
+    this.scene.fog.color.copy(fog);
+    this.starMat.opacity = Math.max(0, night - 0.3) * 1.2 * (1 - rain);
     const p = this.player;
     const px = p.vehicle ? p.vehicle.x : p.x, pz = p.vehicle ? p.vehicle.z : p.z;
     const lightDir = sh > -0.05 ? sunDir : new THREE.Vector3(-sunDir.x, -sunDir.y, sunDir.z);
     // snap shadow camera to texels to reduce shimmer
-    const snap = 180 / 2048;
+    const snap = 240 / 2048;
     const sx = Math.round(px / snap) * snap, sz = Math.round(pz / snap) * snap;
-    this.sun.position.set(sx + lightDir.x * 200, lightDir.y * 200, sz + lightDir.z * 200);
+    this.sun.position.set(sx + lightDir.x * 220, lightDir.y * 220, sz + lightDir.z * 220);
     this.sun.target.position.set(sx, 0, sz);
-    this.sun.intensity = sh > -0.05 ? 0.25 + day * 2.0 : 0.5;
-    this.sun.color.copy(C('#9fb4ff').lerp(C('#fff3e0'), day).lerp(C('#ffb070'), sunset * 0.6));
-    this.hemi.intensity = 0.75 + day * 0.25;
-    this.hemi.color.copy(C('#5a6fa8').lerp(C('#cfe6ff'), day));
-    this.hemi.groundColor.copy(C('#2e2a36').lerp(C('#5a5040'), day));
-    this.world.setNight(night);
+    this.sun.intensity = (sh > -0.05 ? 0.6 + day * 5.6 : 0.9) * (1 - rain * 0.75);
+    this.scene.environmentIntensity = 0.55 + night * 0.25 + rain * 0.3;
+    this.sun.color.copy(C('#8fa6ff').lerp(C('#fff1dc'), day).lerp(C('#ffa45c'), sunset * 0.75));
+    this.hemi.intensity = (0.3 + day * 0.15) * (1 + rain * 0.8);
+    this.hemi.color.copy(C('#4a5c99').lerp(C('#d6e8ff'), day));
+    this.hemi.groundColor.copy(C('#1e1c26').lerp(C('#6b5e4a'), day));
+    this.world.setNight(night, rain);
     this.headlightMat.opacity = night * 0.55;
-    this.sky.position.copy(this.camera.position);
+    this.pipeline.follow(this.camera);
     this.stars.position.copy(this.camera.position);
-    this.world.sea.material.color.copy(C('#0c2a3a').lerp(C('#1f6f8b'), day));
   }
 
   // ---------------------------------------------------------------- world setup
@@ -606,6 +587,7 @@ export class Game {
     this.camera.aspect = innerWidth / innerHeight;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(innerWidth, innerHeight);
+    this.pipeline.resize(innerWidth, innerHeight);
   }
   frame() {
     const now = performance.now();
@@ -614,7 +596,7 @@ export class Game {
     if (this.started) this.handleGlobalKeys();
     if (!this.paused && this.started) this.update(dt);
     else if (!this.started) this.titleUpdate(dt);
-    this.renderer.render(this.scene, this.camera);
+    this.pipeline.render();
     this.input.endFrame();
   }
   // Debug/testing helper: advance the simulation without rendering.
@@ -691,6 +673,7 @@ export class Game {
     this.pickups.update(dt);
     this.markers.update(dt);
     this.lights.update(dt);
+    this.world.update(dt);
     this.effects.update(dt);
     this.updateTraffic(dt);
     this.updateShops(dt);

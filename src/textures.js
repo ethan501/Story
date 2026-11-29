@@ -177,3 +177,130 @@ export function makeGlowTexture() {
   t.colorSpace = THREE.SRGBColorSpace;
   return t;
 }
+
+function finish(c, color = true) {
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  if (color) t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 8;
+  return t;
+}
+const rgb = (r, g, b) => `rgb(${r | 0},${g | 0},${b | 0})`;
+
+// PBR facade set. kind: 'office' (punched windows) or 'glass' (curtain wall).
+// Returns colour map, emissive map (lit windows) and a combined roughness(G)/metalness(B) map.
+export function makeFacade(kind, seed) {
+  const rnd = mulberry32(seed);
+  const S = 512, n = 8, cs = S / n;
+  const mk = () => { const c = makeCanvas(S, S); return [c, c.getContext('2d')]; };
+  const [cm, gm] = mk(), [ce, ge] = mk(), [cr, gr] = mk();
+  ge.fillStyle = '#000'; ge.fillRect(0, 0, S, S);
+  const RM = (rough, metal) => rgb(0, rough * 255, metal * 255);
+  if (kind === 'office') {
+    gm.fillStyle = '#e9e6e0'; gm.fillRect(0, 0, S, S);
+    for (let i = 0; i < 2500; i++) { const v = 200 + rnd() * 40; gm.fillStyle = rgb(v, v - 2, v - 6); gm.fillRect(rnd() * S, rnd() * S, 2, 2); }
+    gr.fillStyle = RM(0.88, 0); gr.fillRect(0, 0, S, S);
+    for (let j = 0; j < n; j++) {
+      gm.fillStyle = '#cfcac2'; gm.fillRect(0, j * cs + cs - 5, S, 5); // floor slab line
+      for (let i = 0; i < n; i++) {
+        const x = i * cs + 9, y = j * cs + 11, w = cs - 18, h = cs - 22;
+        gm.fillStyle = '#bdb8b0'; gm.fillRect(x - 3, y - 3, w + 6, h + 7); // frame
+        const g = gm.createLinearGradient(x, y, x, y + h);
+        g.addColorStop(0, '#5b7287'); g.addColorStop(0.55, '#33475a'); g.addColorStop(1, '#23303d');
+        gm.fillStyle = g; gm.fillRect(x, y, w, h);
+        gm.fillStyle = 'rgba(30,40,50,0.6)'; gm.fillRect(x + w / 2 - 1, y, 2, h);
+        gm.fillStyle = '#f2efe9'; gm.fillRect(x - 4, y + h + 2, w + 8, 3); // sill
+        gr.fillStyle = RM(0.06, 0.9); gr.fillRect(x, y, w, h);
+        if (rnd() < 0.42) {
+          const warm = rnd() < 0.78, b = 0.5 + rnd() * 0.5;
+          ge.fillStyle = warm ? rgb(255 * b, 196 * b, 120 * b) : rgb(185 * b, 220 * b, 255 * b);
+          ge.fillRect(x, y, w, h);
+          if (rnd() < 0.5) { ge.fillStyle = 'rgba(0,0,0,0.55)'; ge.fillRect(x, y, w * (0.2 + rnd() * 0.4), h); } // blinds
+        }
+      }
+    }
+  } else {
+    // curtain wall: glass with thin mullions and opaque spandrel bands
+    const tint = ['#4f7590', '#3f6680', '#5a8a9a', '#46607a'][Math.floor(rnd() * 4)];
+    gm.fillStyle = tint; gm.fillRect(0, 0, S, S);
+    for (let j = 0; j < n; j++) {
+      const g = gm.createLinearGradient(0, j * cs, 0, j * cs + cs);
+      g.addColorStop(0, 'rgba(255,255,255,0.10)'); g.addColorStop(1, 'rgba(0,0,0,0.12)');
+      gm.fillStyle = g; gm.fillRect(0, j * cs, S, cs);
+    }
+    gr.fillStyle = RM(0.04, 1.0); gr.fillRect(0, 0, S, S);
+    for (let j = 0; j < n; j++) {
+      gm.fillStyle = '#2b3a46'; gm.fillRect(0, j * cs + cs - 12, S, 12); // spandrel
+      gr.fillStyle = RM(0.35, 0.6); gr.fillRect(0, j * cs + cs - 12, S, 12);
+      for (let i = 0; i < n; i++) {
+        if (rnd() < 0.38) {
+          const b = 0.45 + rnd() * 0.55, warm = rnd() < 0.6;
+          ge.fillStyle = warm ? rgb(255 * b, 210 * b, 140 * b) : rgb(200 * b, 230 * b, 255 * b);
+          ge.fillRect(i * cs + 2, j * cs, cs - 4, cs - 12);
+        }
+      }
+    }
+    gm.fillStyle = '#9aa7b2'; gr.fillStyle = RM(0.4, 0.8);
+    for (let i = 0; i <= n; i++) { gm.fillRect(i * cs - 1, 0, 3, S); gr.fillRect(i * cs - 1, 0, 3, S); }
+  }
+  return { map: finish(cm), emissive: finish(ce), rm: finish(cr, false) };
+}
+
+// Ground-floor shop front: one tile = one 6m wide unit.
+export function makeShopfront() {
+  const rnd = mulberry32(77);
+  const W = 512, H = 384;
+  const mk = () => { const c = makeCanvas(W, H); return [c, c.getContext('2d')]; };
+  const [cm, gm] = mk(), [ce, ge] = mk(), [cr, gr] = mk();
+  gm.fillStyle = '#2a2622'; gm.fillRect(0, 0, W, H);
+  gr.fillStyle = rgb(0, 0.6 * 255, 0.3 * 255); gr.fillRect(0, 0, W, H);
+  ge.fillStyle = '#000'; ge.fillRect(0, 0, W, H);
+  // signage band
+  gm.fillStyle = '#1b1b1d'; gm.fillRect(0, 0, W, 70);
+  // display window
+  const wx = 24, wy = 90, ww = 300, wh = 270;
+  const g = gm.createLinearGradient(0, wy, 0, wy + wh);
+  g.addColorStop(0, '#3e4a52'); g.addColorStop(1, '#1d2328');
+  gm.fillStyle = g; gm.fillRect(wx, wy, ww, wh);
+  gr.fillStyle = rgb(0, 0.05 * 255, 0.6 * 255); gr.fillRect(wx, wy, ww, wh);
+  // interior glow + shelves
+  const ig = ge.createLinearGradient(0, wy, 0, wy + wh);
+  ig.addColorStop(0, '#ffe2b0'); ig.addColorStop(1, '#a06a30');
+  ge.fillStyle = ig; ge.globalAlpha = 0.85; ge.fillRect(wx, wy, ww, wh); ge.globalAlpha = 1;
+  ge.fillStyle = 'rgba(0,0,0,0.5)';
+  for (let k = 0; k < 4; k++) ge.fillRect(wx, wy + 60 + k * 55, ww, 10);
+  for (let k = 0; k < 18; k++) { ge.fillStyle = `hsla(${rnd() * 360},70%,55%,0.9)`; ge.fillRect(wx + 10 + rnd() * (ww - 40), wy + 30 + Math.floor(rnd() * 4) * 55, 14 + rnd() * 20, 22); }
+  // door
+  gm.fillStyle = '#3a4248'; gm.fillRect(360, 110, 120, 260);
+  gm.fillStyle = '#121518'; gm.fillRect(372, 122, 96, 240);
+  ge.fillStyle = 'rgba(255,220,160,0.5)'; ge.fillRect(372, 122, 96, 240);
+  gr.fillStyle = rgb(0, 0.08 * 255, 0.7 * 255); gr.fillRect(372, 122, 96, 240);
+  // frames
+  gm.strokeStyle = '#8c8f92'; gm.lineWidth = 6; gm.strokeRect(wx, wy, ww, wh); gm.strokeRect(366, 116, 108, 252);
+  return { map: finish(cm), emissive: finish(ce), rm: finish(cr, false) };
+}
+
+// Tileable bumpy normal map for water / wet surfaces.
+export function makeWaterNormal() {
+  const S = 256, c = makeCanvas(S, S), g = c.getContext('2d');
+  const img = g.createImageData(S, S);
+  const h = new Float32Array(S * S);
+  const rnd = mulberry32(5);
+  const waves = [];
+  for (let k = 0; k < 14; k++) waves.push([Math.floor(rnd() * 6) + 1, Math.floor(rnd() * 6) - 3, rnd() * 6.28, 0.3 + rnd() * 0.7]);
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    let v = 0;
+    for (const [a, b, p, amp] of waves) v += Math.sin(((a * x + b * y) / S) * Math.PI * 2 + p) * amp / (Math.abs(a) + Math.abs(b) + 1);
+    h[y * S + x] = v;
+  }
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    const dx = h[y * S + ((x + 1) % S)] - h[y * S + ((x - 1 + S) % S)];
+    const dy = h[((y + 1) % S) * S + x] - h[((y - 1 + S) % S) * S + x];
+    const nx = -dx * 2, ny = -dy * 2, nz = 1;
+    const l = Math.hypot(nx, ny, nz);
+    const i = (y * S + x) * 4;
+    img.data[i] = (nx / l * 0.5 + 0.5) * 255; img.data[i + 1] = (ny / l * 0.5 + 0.5) * 255; img.data[i + 2] = (nz / l * 0.5 + 0.5) * 255; img.data[i + 3] = 255;
+  }
+  g.putImageData(img, 0, 0);
+  return finish(c, false);
+}

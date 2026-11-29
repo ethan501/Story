@@ -57,15 +57,8 @@ export class Weather {
     // grey out the sky and pull the fog in
     const f = g.scene.fog;
     const high = g.quality === 'high';
-    f.near = (high ? 180 : 120) * (1 - r * 0.6);
-    f.far = (high ? 700 : 450) * (1 - r * 0.55);
-    if (r > 0.01) {
-      const grey = new THREE.Color('#5c6670').multiplyScalar(1 - g.nightFactor * 0.8);
-      f.color.lerp(grey, r * 0.8);
-      g.skyU.top.value.lerp(grey, r * 0.85);
-      g.skyU.horizon.value.lerp(grey, r * 0.85);
-      g.sun.intensity *= 1 - r * 0.7;
-    }
+    f.near = (high ? 260 : 160) * (1 - r * 0.65);
+    f.far = (high ? 950 : 600) * (1 - r * 0.6);
     g.audio.setRain && g.audio.setRain(r);
   }
 }

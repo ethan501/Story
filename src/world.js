@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import { mulberry32, clamp } from './utils.js';
 import { rayAABB } from './physics.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
+  makeFacade, makeShopfront, makeWaterNormal,
   makeWindowTextures, makeRoadTexture, makeConcreteTexture, makeGrassTexture,
   makeSandTexture, makeWoodTexture, makeGlowTexture,
 } from './textures.js';
@@ -133,8 +135,9 @@ class GeoBuilder {
 const C = (hex) => new THREE.Color(hex);
 
 export class World {
-  constructor(scene) {
+  constructor(scene, quality = 'high') {
     this.scene = scene;
+    this.quality = quality;
     this.colliders = [];
     this.gridSize = 20;
     this.grid = new Map();
@@ -289,7 +292,9 @@ export class World {
     const rnd = this.rnd;
     const scene = this.scene;
 
-    const bld = new GeoBuilder();      // window-textured buildings
+    const bld = new GeoBuilder();      // punched-window facades
+    const gls = new GeoBuilder();      // glass curtain-wall towers
+    const shop = new GeoBuilder();     // ground-floor storefronts
     const plain = new GeoBuilder();    // untextured props, roofs
     const walk = new GeoBuilder();     // sidewalks (concrete)
     const grass = new GeoBuilder();
@@ -312,18 +317,49 @@ export class World {
     const pick = (a) => a[Math.floor(rnd() * a.length)];
     const winFor = (su = 24, sv = 25.6) => ({ su, sv, ou: Math.floor(rnd() * 8) / 8, ov: Math.floor(rnd() * 8) / 8 });
 
+    const awningCols = ['#b8322a', '#1f6b4a', '#24497a', '#d9a21b', '#e8e1d0', '#7a2a4a', '#2c2c2c'];
+    // ground-floor shops on every face + some awnings
+    const shopfront = (x0, x1, z0, z1) => {
+      const e = 0.04, h0 = 0.15, h1 = 4.4, white = C('#ffffff');
+      const uv = (len) => { const o = Math.floor(rnd() * 4); return [o, 0, o + len / 6, 0, o + len / 6, 1, o, 1]; };
+      const dx = x1 - x0, dz = z1 - z0, hh = h1 - h0;
+      shop.face([x0, h0, z1 + e], [dx, 0, 0], [0, hh, 0], white, uv(dx));
+      shop.face([x1, h0, z0 - e], [-dx, 0, 0], [0, hh, 0], white, uv(dx));
+      shop.face([x1 + e, h0, z1], [0, 0, -dz], [0, hh, 0], white, uv(dz));
+      shop.face([x0 - e, h0, z0], [0, 0, dz], [0, hh, 0], white, uv(dz));
+      // ledge above the shops
+      plain.box(x0 - 0.25, x1 + 0.25, h1, h1 + 0.35, z0 - 0.25, z1 + 0.25, C('#d8d2c6'));
+      for (let side = 0; side < 4; side++) {
+        if (rnd() < 0.45) continue;
+        const ac = C(pick(awningCols));
+        const a0 = 3.3, a1 = 3.6, out = 1.6;
+        const L = side < 2 ? dx : dz;
+        const n = Math.max(1, Math.floor(L / 7));
+        for (let k = 0; k < n; k++) {
+          if (rnd() < 0.3) continue;
+          const s0 = 0.6 + (k * L) / n, s1 = (k + 1) * L / n - 0.6;
+          if (side === 0) plain.box(x0 + s0, x0 + s1, a0, a1, z1, z1 + out, ac);
+          if (side === 1) plain.box(x0 + s0, x0 + s1, a0, a1, z0 - out, z0, ac);
+          if (side === 2) plain.box(x1, x1 + out, a0, a1, z0 + s0, z0 + s1, ac);
+          if (side === 3) plain.box(x0 - out, x0, a0, a1, z0 + s0, z0 + s1, ac);
+        }
+      }
+    };
     const tower = (x0, x1, z0, z1, h, style) => {
-      const col = C(style === 'glass' ? pick(glass) : pick(office));
-      const w = winFor(style === 'glass' ? 18 : 24, style === 'glass' ? 22 : 25.6);
+      const isGlass = style === 'glass';
+      const B = isGlass ? gls : bld;
+      const col = C(isGlass ? pick(glass) : pick(office));
+      const w = winFor(isGlass ? 18 : 24, isGlass ? 22 : 25.6);
+      shopfront(x0, x1, z0, z1);
       if (h > 50 && rnd() < 0.7) {
         // podium + setback tower
         const ph = 8 + rnd() * 6;
         bld.box(x0, x1, 0, ph, z0, z1, C(pick(office)), winFor());
         const inset = Math.min((x1 - x0), (z1 - z0)) * (0.12 + rnd() * 0.12);
-        bld.box(x0 + inset, x1 - inset, ph, h, z0 + inset, z1 - inset, col, w);
+        B.box(x0 + inset, x1 - inset, ph, h, z0 + inset, z1 - inset, col, w);
         if (rnd() < 0.5) {
           const i2 = inset + (x1 - x0) * 0.12;
-          bld.box(x0 + i2, x1 - i2, h, h + h * 0.12, z0 + i2, z1 - i2, col, w);
+          B.box(x0 + i2, x1 - i2, h, h + h * 0.12, z0 + i2, z1 - i2, col, w);
           h = h * 1.12;
         }
         addBuildingCollider(x0, x1, z0, z1, h);
@@ -332,7 +368,7 @@ export class World {
         plain.box(cx - 3, cx + 3, h, h + 3, cz - 3, cz + 3, C('#777'));
         if (rnd() < 0.5) plain.box(cx - 0.3, cx + 0.3, h + 3, h + 16 + rnd() * 10, cz - 0.3, cz + 0.3, C('#aaa'));
       } else {
-        bld.box(x0, x1, 0, h, z0, z1, col, w);
+        B.box(x0, x1, 0, h, z0, z1, col, w);
         addBuildingCollider(x0, x1, z0, z1, h);
         // parapet + AC units
         plain.box(x0, x1, h, h + 0.8, z0, z0 + 0.4, C('#888'));
@@ -494,6 +530,7 @@ export class World {
           const col = C(pick(pastel));
           const h = 14 + rnd() * 28;
           bld.box(lx0, mx + 6, 0, h, lz0 + 4, lz1 - 4, col, winFor(20, 24));
+          shopfront(lx0, mx + 6, lz0 + 4, lz1 - 4);
           addBuildingCollider(lx0, mx + 6, lz0 + 4, lz1 - 4, h);
           plain.box(lx0, mx + 6, h, h + 1, lz0 + 4, lz1 - 4, C('#fff'));
           if (rnd() < 0.6) {
@@ -653,19 +690,28 @@ export class World {
     }
 
     // ---------- materials + meshes ----------
-    const bldMat = new THREE.MeshLambertMaterial({
-      map: tex.map, vertexColors: true, emissive: new THREE.Color('#ffffff'), emissiveMap: tex.emissive, emissiveIntensity: 0,
+    const facadeMat = (set) => new THREE.MeshStandardMaterial({
+      map: set.map, vertexColors: true, roughnessMap: set.rm, metalnessMap: set.rm, roughness: 1, metalness: 1,
+      emissive: new THREE.Color('#ffffff'), emissiveMap: set.emissive, emissiveIntensity: 0, envMapIntensity: 1.2,
     });
+    const officeMat = facadeMat(makeFacade('office', 1234));
+    const glassMat = facadeMat(makeFacade('glass', 4321));
+    const shopSet = makeShopfront();
+    const shopMat = new THREE.MeshStandardMaterial({ map: shopSet.map, roughnessMap: shopSet.rm, metalnessMap: shopSet.rm, roughness: 1, metalness: 1, emissive: new THREE.Color('#ffffff'), emissiveMap: shopSet.emissive, emissiveIntensity: 0.3 });
+    this.buildingMats = [officeMat, glassMat];
+    this.shopMat = shopMat;
+    const bldMat = officeMat;
     this.buildingMat = bldMat;
-    const plainMat = new THREE.MeshLambertMaterial({ vertexColors: true });
+    const plainMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75, metalness: 0.05 });
     const concrete = makeConcreteTexture();
-    const walkMat = new THREE.MeshLambertMaterial({ vertexColors: true, map: concrete });
-    const grassMat = new THREE.MeshLambertMaterial({ map: makeGrassTexture() });
-    const sandMat = new THREE.MeshLambertMaterial({ map: makeSandTexture() });
-    const woodMat = new THREE.MeshLambertMaterial({ map: makeWoodTexture() });
+    const walkMat = new THREE.MeshStandardMaterial({ vertexColors: true, map: concrete, roughness: 0.92 });
+    this.walkMat = walkMat;
+    const grassMat = new THREE.MeshStandardMaterial({ map: makeGrassTexture(), roughness: 1 });
+    const sandMat = new THREE.MeshStandardMaterial({ map: makeSandTexture(), roughness: 1, color: '#d9c7a0' });
+    const woodMat = new THREE.MeshStandardMaterial({ map: makeWoodTexture(), roughness: 0.85 });
     const neonMat = new THREE.MeshBasicMaterial({ vertexColors: true });
     this.neonMat = neonMat;
-    const poolMat = new THREE.MeshLambertMaterial({ vertexColors: true, emissive: '#0a3a48' });
+    const poolMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.05, metalness: 0.1, emissive: '#06303c' });
 
     // world-space UVs for sidewalk/concrete tops (tile 4m)
     const remapUV = (geoB, tile) => {
@@ -685,7 +731,9 @@ export class World {
       scene.add(m);
       return m;
     };
-    addMesh(bld, bldMat, true, true);
+    addMesh(bld, officeMat, true, true);
+    addMesh(gls, glassMat, true, true);
+    addMesh(shop, shopMat, false, true);
     addMesh(plain, plainMat, true, true);
     addMesh(walk, walkMat, false, true);
     addMesh(grass, grassMat, false, true);
@@ -698,29 +746,35 @@ export class World {
     const roadTex = makeRoadTexture();
     const size = N * CELL + CELL; // 1040
     roadTex.repeat.set(size / CELL, size / CELL);
-    const road = new THREE.Mesh(new THREE.PlaneGeometry(size, size), new THREE.MeshLambertMaterial({ map: roadTex }));
+    this.roadMat = new THREE.MeshStandardMaterial({ map: roadTex, roughness: 0.88, metalness: 0 });
+    const road = new THREE.Mesh(new THREE.PlaneGeometry(size, size), this.roadMat);
     road.rotation.x = -Math.PI / 2;
     road.position.y = 0;
     road.receiveShadow = true;
     scene.add(road);
 
     // sea
-    const sea = new THREE.Mesh(new THREE.PlaneGeometry(6000, 6000), new THREE.MeshPhongMaterial({
-      color: '#1f6f8b', shininess: 80, specular: '#88c', transparent: true, opacity: 0.92,
+    this.seaNormal = makeWaterNormal();
+    this.seaNormal.repeat.set(220, 220);
+    const sea = new THREE.Mesh(new THREE.PlaneGeometry(6000, 6000), new THREE.MeshStandardMaterial({
+      color: '#0a4a5e', roughness: 0.12, metalness: 0.05, normalMap: this.seaNormal, normalScale: new THREE.Vector2(0.7, 0.7),
+      transparent: true, opacity: 0.95, envMapIntensity: 0.75,
     }));
     sea.rotation.x = -Math.PI / 2;
     sea.position.y = WATER_Y;
     scene.add(sea);
     this.sea = sea;
-    const seabed = new THREE.Mesh(new THREE.PlaneGeometry(6000, 6000), new THREE.MeshLambertMaterial({ color: '#2d4f50' }));
+    const seabed = new THREE.Mesh(new THREE.PlaneGeometry(6000, 6000), new THREE.MeshStandardMaterial({ color: '#2d4f50', roughness: 1 }));
     seabed.rotation.x = -Math.PI / 2; seabed.position.y = -4;
     scene.add(seabed);
 
     // trees (instanced)
     const trunkGeo = new THREE.CylinderGeometry(0.18, 0.28, 3, 6); trunkGeo.translate(0, 1.5, 0);
-    const leafGeo = new THREE.IcosahedronGeometry(1.8, 0); leafGeo.translate(0, 4, 0);
-    const trunkMat = new THREE.MeshLambertMaterial({ color: '#6b4a2e' });
-    const leafMat = new THREE.MeshLambertMaterial({ color: '#3f7a35', flatShading: true });
+    const blob = (r, x, y, z, d = 0) => { const g = new THREE.IcosahedronGeometry(r, d); const pa = g.attributes.position; for (let i = 0; i < pa.count; i++) { const k = 1 + (Math.sin(pa.getX(i) * 5.1 + pa.getY(i) * 3.7) * 0.08); pa.setXYZ(i, pa.getX(i) * k, pa.getY(i) * k * 0.85, pa.getZ(i) * k); } g.translate(x, y, z); return g; };
+    const leafGeo = mergeGeometries([blob(1.5, 0, 4.1, 0, this.quality === 'high' ? 1 : 0), blob(1.1, 0.9, 3.6, 0.4), blob(1.15, -0.7, 3.7, -0.6), blob(1.0, 0.1, 5.0, -0.2)]);
+    leafGeo.computeVertexNormals();
+    const trunkMat = new THREE.MeshStandardMaterial({ color: '#5e4128', roughness: 1 });
+    const leafMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.85, flatShading: true });
     const tN = this.trees.length;
     const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, tN);
     const leaves = new THREE.InstancedMesh(leafGeo, leafMat, tN);
@@ -739,11 +793,10 @@ export class World {
     scene.add(trunks, leaves);
 
     // palms
-    const pTrunkGeo = new THREE.CylinderGeometry(0.15, 0.25, 7, 6); pTrunkGeo.translate(0, 3.5, 0);
-    const frondGeo = new THREE.ConeGeometry(2.6, 1.2, 7); frondGeo.translate(0, 7.2, 0);
+    const palm = makePalmGeometry();
     const pN = this.palms.length;
-    const ptr = new THREE.InstancedMesh(pTrunkGeo, new THREE.MeshLambertMaterial({ color: '#8a6d4a' }), pN);
-    const pfr = new THREE.InstancedMesh(frondGeo, new THREE.MeshLambertMaterial({ color: '#4c8a3a', flatShading: true }), pN);
+    const ptr = new THREE.InstancedMesh(palm.trunk, new THREE.MeshStandardMaterial({ color: '#9a7d5c', roughness: 0.95 }), pN);
+    const pfr = new THREE.InstancedMesh(palm.crown, new THREE.MeshStandardMaterial({ map: palm.leafTex, alphaTest: 0.45, side: THREE.DoubleSide, roughness: 0.8 }), pN);
     this.palms.forEach((t, i) => {
       q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), rnd() * 6.28);
       sc.set(t.s, t.s, t.s); p.set(t.x, CURB, t.z);
@@ -760,7 +813,7 @@ export class World {
     const headGeo = new THREE.BoxGeometry(0.5, 0.18, 0.8); headGeo.translate(0, 6.3, 1.8);
     const poleMerged = mergeSimple([poleGeo, armGeo]);
     const lN = this.lamps.length;
-    this.lampPoles = new THREE.InstancedMesh(poleMerged, new THREE.MeshLambertMaterial({ color: '#40464d' }), lN);
+    this.lampPoles = new THREE.InstancedMesh(poleMerged, new THREE.MeshStandardMaterial({ color: '#3a4046', roughness: 0.5, metalness: 0.7 }), lN);
     this.lampHeadMat = new THREE.MeshBasicMaterial({ color: '#777' });
     this.lampHeads = new THREE.InstancedMesh(headGeo, this.lampHeadMat, lN);
     const glowTex = makeGlowTexture();
@@ -803,13 +856,23 @@ export class World {
     this.lightPools.setMatrixAt(l.index, m4); this.lightPools.instanceMatrix.needsUpdate = true;
   }
 
-  setNight(f) {
-    // f: 0 day .. 1 full night
-    this.buildingMat.emissiveIntensity = f * 1.1;
+  setNight(f, rain = 0) {
+    // f: 0 day .. 1 full night. Emissive values above 1 feed the bloom pass.
+    for (const m of this.buildingMats) m.emissiveIntensity = f * 0.95;
+    this.shopMat.emissiveIntensity = 0.25 + f * 0.85;
     this.lightPoolMat.opacity = f * 0.9;
-    this.lampHeadMat.color.setRGB(0.45 + f * 0.55, 0.45 + f * 0.4, 0.45 + f * 0.15);
-    const n = 0.55 + f * 0.6;
+    this.lampHeadMat.color.setRGB(0.5 + f * 2.8, 0.5 + f * 2.3, 0.5 + f * 1.4);
+    const n = 0.9 + f * 1.8;
     this.neonMat.color.setRGB(n, n, n);
+    // wet streets: darker and glossier
+    this.roadMat.roughness = 0.88 - rain * 0.62;
+    this.roadMat.color.setScalar(1 - rain * 0.35);
+    this.walkMat.roughness = 0.92 - rain * 0.5;
+  }
+
+  update(dt) {
+    this.seaNormal.offset.x += dt * 0.004;
+    this.seaNormal.offset.y += dt * 0.0025;
   }
 
   // Top-down map image for minimap / full map. 1px = 1m scaled.
@@ -846,6 +909,61 @@ export class World {
     this.mapCanvas = c;
     this.mapExt = ext;
   }
+}
+
+// Curved palm trunk and a crown of drooping fronds (alpha-textured).
+function makePalmGeometry() {
+  const H = 7.5;
+  const trunk = new THREE.CylinderGeometry(0.15, 0.27, H, 7, 7);
+  trunk.translate(0, H / 2, 0);
+  const tp = trunk.attributes.position;
+  const bend = (y) => 0.03 * y * y;
+  for (let i = 0; i < tp.count; i++) {
+    const y = tp.getY(i);
+    const ring = 1 + 0.06 * Math.sin(y * 9); // growth rings
+    tp.setXYZ(i, tp.getX(i) * ring + bend(y), y, tp.getZ(i) * ring);
+  }
+  trunk.computeVertexNormals();
+  // leaf texture: a feathery frond
+  const c = document.createElement('canvas'); c.width = 64; c.height = 256;
+  const g = c.getContext('2d');
+  g.strokeStyle = '#5a7a2e'; g.lineWidth = 3;
+  g.beginPath(); g.moveTo(32, 0); g.lineTo(32, 256); g.stroke();
+  for (let y = 6; y < 250; y += 6) {
+    const w = 30 * Math.sin((y / 256) * Math.PI) ** 0.7;
+    g.strokeStyle = `rgb(${60 + (y % 20)},${120 + (y % 30)},${40})`;
+    g.lineWidth = 3;
+    g.beginPath(); g.moveTo(32, y); g.lineTo(32 - w, y + 10); g.stroke();
+    g.beginPath(); g.moveTo(32, y); g.lineTo(32 + w, y + 10); g.stroke();
+  }
+  const leafTex = new THREE.CanvasTexture(c);
+  leafTex.colorSpace = THREE.SRGBColorSpace;
+  const fronds = [];
+  const top = [bend(H), H, 0];
+  const nF = 10;
+  for (let k = 0; k < nF; k++) {
+    const L = 3.6 + (k % 3) * 0.5, segs = 8;
+    const pos = [], uv = [], idx = [];
+    for (let sI = 0; sI <= segs; sI++) {
+      const t = sI / segs;
+      const x = t * L, y = 0.6 * t * L * 0.5 - 1.6 * t * t * (1 + (k % 2) * 0.4);
+      const w = 0.55;
+      pos.push(x, y, -w, x, y, w);
+      uv.push(0, 1 - t, 1, 1 - t);
+      if (sI < segs) { const b = sI * 2; idx.push(b, b + 2, b + 1, b + 1, b + 2, b + 3); }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    geo.setIndex(idx);
+    geo.rotateX((k % 2 ? 1 : -1) * 0.25);
+    geo.rotateY((k / nF) * Math.PI * 2 + (k % 3) * 0.2);
+    geo.translate(top[0], top[1], top[2]);
+    geo.computeVertexNormals();
+    fronds.push(geo);
+  }
+  const crown = mergeGeometries(fronds);
+  return { trunk, crown, leafTex };
 }
 
 function mergeSimple(geos) {

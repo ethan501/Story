@@ -1,18 +1,25 @@
 import * as THREE from 'three';
 import { pick } from './utils.js';
 
+// Rounded body parts. Torso spans y 0..0.62 in its pivot; limbs hang down from their pivots.
+function shaped(geo, fn) { const p = geo.attributes.position; for (let i = 0; i < p.count; i++) { const v = fn(p.getX(i), p.getY(i), p.getZ(i)); p.setXYZ(i, v[0], v[1], v[2]); } geo.computeVertexNormals(); return geo; }
 const G = {
-  torso: new THREE.BoxGeometry(0.5, 0.62, 0.28).translate(0, 0.31, 0),
-  head: new THREE.BoxGeometry(0.26, 0.28, 0.26).translate(0, 0.14, 0),
-  hair: new THREE.BoxGeometry(0.28, 0.09, 0.28).translate(0, 0.3, -0.01),
-  arm: new THREE.BoxGeometry(0.13, 0.6, 0.13).translate(0, -0.28, 0),
-  leg: new THREE.BoxGeometry(0.17, 0.8, 0.18).translate(0, -0.4, 0),
-  shoe: new THREE.BoxGeometry(0.18, 0.1, 0.26).translate(0, -0.78, 0.04),
-  gun: new THREE.BoxGeometry(0.07, 0.16, 0.34).translate(0, -0.6, 0.12),
-  cap: new THREE.BoxGeometry(0.3, 0.08, 0.36).translate(0, 0.3, 0.04),
-  vest: new THREE.BoxGeometry(0.54, 0.4, 0.32).translate(0, 0.3, 0),
-  hairLong: new THREE.BoxGeometry(0.29, 0.42, 0.1).translate(0, 0.08, -0.14),
-  skirt: new THREE.BoxGeometry(0.46, 0.34, 0.3).translate(0, -0.12, 0),
+  // tapered torso: broad shoulders, narrower waist
+  torso: shaped(new THREE.CapsuleGeometry(0.17, 0.34, 4, 12), (x, y, z) => { const t = (y + 0.34) / 0.68; const w = 1.05 + 0.4 * Math.min(1, t * 1.3); return [x * w, y * 0.92 + 0.31, z * 0.72]; }),
+  neck: new THREE.CylinderGeometry(0.055, 0.06, 0.12, 8).translate(0, -0.02, 0),
+  head: new THREE.SphereGeometry(0.125, 16, 12).scale(0.95, 1.12, 1.02).translate(0, 0.13, 0.01),
+  nose: new THREE.BoxGeometry(0.03, 0.05, 0.04).translate(0, 0.12, 0.13),
+  hair: new THREE.SphereGeometry(0.134, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.52).scale(1, 1.05, 1.08).translate(0, 0.15, -0.005),
+  hairLong: new THREE.CapsuleGeometry(0.11, 0.2, 3, 10).scale(1.15, 1, 0.55).translate(0, 0.04, -0.09),
+  cap: new THREE.SphereGeometry(0.138, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.5).translate(0, 0.17, 0),
+  visor: new THREE.BoxGeometry(0.2, 0.02, 0.12).translate(0, 0.18, 0.15),
+  arm: new THREE.CapsuleGeometry(0.058, 0.42, 3, 8).translate(0, -0.27, 0),
+  hand: new THREE.SphereGeometry(0.058, 8, 6).scale(0.9, 1.2, 0.75).translate(0, -0.55, 0.01),
+  leg: shaped(new THREE.CapsuleGeometry(0.082, 0.6, 3, 10), (x, y, z) => { const t = (y + 0.38) / 0.76; return [x * (0.78 + 0.32 * t), y - 0.38, z * (0.85 + 0.2 * t)]; }),
+  shoe: new THREE.CapsuleGeometry(0.06, 0.13, 3, 8).rotateX(Math.PI / 2).scale(1.15, 0.85, 1).translate(0, -0.77, 0.05),
+  gun: new THREE.BoxGeometry(0.06, 0.13, 0.3).translate(0, -0.58, 0.12),
+  vest: shaped(new THREE.CapsuleGeometry(0.18, 0.2, 4, 12), (x, y, z) => [x * 1.45, y + 0.33, z * 0.85]),
+  skirt: new THREE.CylinderGeometry(0.2, 0.27, 0.36, 12).translate(0, -0.1, 0),
 };
 
 const matCache = new Map();
@@ -32,7 +39,7 @@ export function randomLook() {
   return { skin: pick(SKIN), hair: pick(HAIR), shirt: pick(SHIRT), pants: pick(PANTS), shoes: pick(['#222', '#eee', '#5a3a28']), longHair: long, skirt: long && Math.random() < 0.4 ? pick(['#2c3e50', '#8e44ad', '#c0392b', '#f2f2f2', '#16a085']) : null };
 }
 
-const VC_MAT = new THREE.MeshLambertMaterial({ vertexColors: true });
+const VC_MAT = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75 });
 const _c = new THREE.Color();
 // clone a geometry, offset it and paint it a flat vertex colour
 function part(geo, color, x = 0, y = 0, z = 0) {
@@ -81,7 +88,8 @@ export function createHuman(look = randomLook()) {
   torso.position.set(0, 0.8, 0);
   body.add(torso);
   const headPivot = new THREE.Group(); headPivot.position.set(0, 1.42, 0); body.add(headPivot);
-  const headParts = [part(G.head, look.skin), look.cap ? part(G.cap, look.cap) : part(G.hair, look.hair)];
+  const headParts = [part(G.head, look.skin), part(G.neck, look.skin), part(G.nose, look.skin), look.cap ? part(G.cap, look.cap) : part(G.hair, look.hair)];
+  if (look.cap) headParts.push(part(G.visor, look.cap));
   if (look.longHair && !look.cap) headParts.push(part(G.hairLong, look.hair));
   headPivot.add(vcMesh(mergeParts(headParts)));
   const mkLimb = (geos, x, y) => {
@@ -90,8 +98,8 @@ export function createHuman(look = randomLook()) {
     return pivot;
   };
   const sleeve = look.sleeves || look.skin;
-  const armL = mkLimb([part(G.arm, sleeve)], 0.32, 1.38);
-  const armR = mkLimb([part(G.arm, sleeve)], -0.32, 1.38);
+  const armL = mkLimb([part(G.arm, sleeve), part(G.hand, look.skin)], 0.3, 1.36);
+  const armR = mkLimb([part(G.arm, sleeve), part(G.hand, look.skin)], -0.3, 1.36);
   const legL = mkLimb([part(G.leg, look.pants), part(G.shoe, look.shoes || '#222')], 0.12, 0.8);
   const legR = mkLimb([part(G.leg, look.pants), part(G.shoe, look.shoes || '#222')], -0.12, 0.8);
   const gun = new THREE.Mesh(G.gun, mat('#222'));

@@ -393,7 +393,7 @@ export class NPCManager {
     npc.state = 'driving';
     const s = v.spec;
     v.model.add(npc.m.root);
-    npc.m.root.position.set(s.wid * 0.22, -0.32 + (s.hgt > 2 ? 0.6 : 0), s.len * s.cabin[1] + 0.1);
+    npc.m.root.position.set(s.wid * 0.22, s.hgt > 2 ? 0.28 : Math.min(-0.32, s.hgt - 1.78), s.len * (s.cabin[1] + 0.02));
     npc.m.root.rotation.set(0, 0, 0);
   }
 
