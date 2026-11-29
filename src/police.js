@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { Vehicle } from './vehicle.js';
 import { NavAI } from './ai.js';
 import { rand, clamp, pick, angleDiff } from './utils.js';
-import { N, roadCoord, CELL } from './world.js';
+import { N, roadCoord, nearestIdx } from './world.js';
 
 const THRESH = [0, 10, 45, 110, 230, 420];
 const CRIMES = {
@@ -225,7 +225,7 @@ export class Police {
     const sp = pv.speed || 1;
     const dx = pv.vx / sp, dz = pv.vz / sp;
     const alongX = Math.abs(dx) > Math.abs(dz);
-    const ni = Math.round((pv.x + 480) / CELL), nj = Math.round((pv.z + 480) / CELL);
+    const ni = nearestIdx(pv.x), nj = nearestIdx(pv.z);
     for (let k = 2; k <= 3; k++) {
       const i = alongX ? ni + Math.sign(dx) * k : ni, j = alongX ? nj : nj + Math.sign(dz) * k;
       if (i < 0 || j < 0 || i > N || j > N) continue;

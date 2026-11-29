@@ -1,6 +1,6 @@
 import { formatMoney, formatTime, clamp } from './utils.js';
 import { WEAPONS } from './weapons.js';
-import { roadCoord, N, HALF, CELL } from './world.js';
+import { roadCoord, N, nearestIdx } from './world.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -146,7 +146,7 @@ export class HUD {
 
   // GPS: L-shaped route along the road grid to (tx,tz)
   route(px, pz, tx, tz) {
-    const ni = (x) => clamp(Math.round((x + HALF) / CELL), 0, N);
+    const ni = (x) => nearestIdx(x);
     const a = [ni(px), ni(pz)], b = [ni(tx), ni(tz)];
     const pts = [[px, pz], [roadCoord(a[0]), roadCoord(a[1])]];
     // choose order that starts along the road we're on

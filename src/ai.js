@@ -1,5 +1,5 @@
 import { clamp, angleDiff, pick, rand } from './utils.js';
-import { CELL, N, HALF, roadCoord } from './world.js';
+import { N, roadCoord, roadW, lanesFor, nearestIdx, blockIdx, RC } from './world.js';
 
 const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 
@@ -73,7 +73,7 @@ export class TrafficAI extends DriverBase {
     super(game, v);
     this.kind = 'traffic';
     this.i = i; this.j = j; this.di = di; this.dj = dj;
-    this.lane = Math.random() < 0.5 ? 2.2 : 5.8;
+    this.lane = pick(lanesFor(di !== 0 ? j : i));
     this.next = null;
     this.cruise = rand(10, 14);
     this.panic = 0;
@@ -121,33 +121,39 @@ export class TrafficAI extends DriverBase {
     const B = world.nodePos(this.i + this.di, this.j + this.dj);
     const rx = -this.dj, rz = this.di;
     const t = (v.x - A.x) * this.di + (v.z - A.z) * this.dj;
-    if (t > CELL - 16 && !this.next) this.chooseNext();
+    const L = Math.abs(B.x - A.x) + Math.abs(B.z - A.z);
+    const bi = this.i + this.di, bj = this.j + this.dj;
+    const crossHalf = roadW(this.di !== 0 ? bi : bj) / 2; // half-width of the road we're about to cross
+    const stopT = L - crossHalf - 4.5;
+    if (t > L - crossHalf - 10 && !this.next) { this.chooseNext(); const [ndi] = this.next; this.nextLane = pick(lanesFor(ndi !== 0 ? bj : bi)); }
     let tx, tz;
     const look = 6 + Math.abs(v.forwardSpeed) * 0.5;
     let desired = this.panic > 0 ? 24 : this.cruise;
-    if (t < CELL - 11) {
-      const tt = Math.min(t + look, CELL - 9);
+    if (t < L - crossHalf - 3) {
+      const tt = Math.min(t + look, L - crossHalf - 1);
       tx = A.x + this.di * tt + rx * this.lane;
       tz = A.z + this.dj * tt + rz * this.lane;
     } else {
       const [ndi, ndj] = this.next;
       const nrx = -ndj, nrz = ndi;
-      tx = B.x + ndi * 10 + nrx * this.lane;
-      tz = B.z + ndj * 10 + nrz * this.lane;
+      const exit = roadW(ndi !== 0 ? bi : bj) / 2 + 2;
+      const lane = this.nextLane || this.lane;
+      tx = B.x + ndi * exit + nrx * lane;
+      tz = B.z + ndj * exit + nrz * lane;
       if (ndi !== this.di || ndj !== this.dj) desired = Math.min(desired, this.panic > 0 ? 12 : 7);
       const tn = (v.x - B.x) * ndi + (v.z - B.z) * ndj;
-      if (tn > 1 || t > CELL + 10) {
-        this.i += this.di; this.j += this.dj;
+      if (tn > exit - 1 || t > L + 10) {
+        this.i = bi; this.j = bj;
         this.di = ndi; this.dj = ndj; this.next = null;
-        if (Math.random() < 0.3) this.lane = Math.random() < 0.5 ? 2.2 : 5.8;
+        this.lane = lane;
       }
     }
     // traffic lights: stop before the line unless already committed to the junction
     const lights = this.game.lights;
-    if (lights && this.panic <= 0 && t > CELL - 40 && t < CELL - 12.5) {
-      const st = lights.state(this.i + this.di, this.j + this.dj, this.di !== 0 ? 'x' : 'z');
-      if (st === 'red' || (st === 'yellow' && t < CELL - 20)) {
-        desired = Math.min(desired, Math.max(0, (CELL - 14 - t) * 0.9));
+    if (lights && this.panic <= 0 && t > stopT - 28 && t < stopT + 1.5) {
+      const st = lights.state(bi, bj, this.di !== 0 ? 'x' : 'z');
+      if (st === 'red' || (st === 'yellow' && t < stopT - 7)) {
+        desired = Math.min(desired, Math.max(0, (stopT - 1 - t) * 0.9));
         if (desired < 1) this.blockedT = 0;
       }
     }
@@ -185,12 +191,12 @@ export class NavAI extends DriverBase {
     this.stopAtTarget = !!opts.stopAtTarget;
   }
   roadInfo(x, z) {
-    const fi = (x + HALF) / CELL, fj = (z + HALF) / CELL;
-    const ri = clamp(Math.round(fi), 0, N), rj = clamp(Math.round(fj), 0, N);
-    const lx = Math.abs(x - roadCoord(ri)), lz = Math.abs(z - roadCoord(rj));
-    if (lx < 10 && lz < 10) return { type: 'node', i: ri, j: rj };
-    if (lx < 10) { const j0 = clamp(Math.floor(fj), 0, N - 1); return { type: 'v', i: ri, a: [ri, j0], b: [ri, j0 + 1] }; }
-    if (lz < 10) { const i0 = clamp(Math.floor(fi), 0, N - 1); return { type: 'h', j: rj, a: [i0, rj], b: [i0 + 1, rj] }; }
+    const ri = nearestIdx(x), rj = nearestIdx(z);
+    const lx = Math.abs(x - RC[ri]), lz = Math.abs(z - RC[rj]);
+    const hx = roadW(ri) / 2 + 2, hz = roadW(rj) / 2 + 2;
+    if (lx < hx && lz < hz) return { type: 'node', i: ri, j: rj };
+    if (lx < hx) { const j0 = clamp(blockIdx(z), 0, N - 1); return { type: 'v', i: ri, a: [ri, j0], b: [ri, j0 + 1] }; }
+    if (lz < hz) { const i0 = clamp(blockIdx(x), 0, N - 1); return { type: 'h', j: rj, a: [i0, rj], b: [i0 + 1, rj] }; }
     return { type: 'off', i: ri, j: rj };
   }
   score(node, tgt) {

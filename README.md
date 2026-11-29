@@ -28,13 +28,25 @@ The built bundle (`dist/game.js`) is committed, so the folder also works as-is o
 | Start taxi fares (in a taxi) | T | JOB |
 | Map (click to set a waypoint) | M | MAP |
 | Pause | Esc or P | II |
+| **Planes:** throttle up / down | Shift / Space | RUN / JUMP |
+| **Planes:** pitch / roll | S pull up, W nose down / A, D | joystick |
+| **Helicopter:** climb / descend, tilt, turn | Shift / Space, W/S, A/D | RUN / JUMP, joystick |
+| Bail out (parachute opens automatically) | F | ENTER |
 | FPS counter | ` | |
 
 If mouse capture is blocked (for example inside an embedded frame), hold any mouse button and drag to look.
 
 ## What's in it
 
-- **A procedural island city.** A 12×12 block grid with five districts: Downtown skyscrapers, Midtown, the West Palms suburbs, Coral Beach hotels, and the Docks with container yards, piers and cranes. Parks, ponds, traffic lights, street lamps you can knock over, and a full day/night cycle with lit windows, neon and street-light pools.
+- **A procedural island city** with an irregular street grid (tight blocks downtown, big suburban blocks), palm-lined avenues with planted medians, side streets with parked cars, traffic lights, crosswalks and stop lines.
+  - **Downtown** glass towers, **Solano Plaza** with its fountain, rooftop billboards, an arena in Midtown, gas stations, strip malls, parking garages.
+  - **Vista Heights**: steep hills with terraced villas, pools, hedges and an observatory on the summit. Hit the flat intersections fast and you catch air.
+  - **Southside**: brick walk-ups with fire escapes and water tanks, graffiti, motels, a basketball court with a mural, burning barrels and gang turf (don't point guns at the locals).
+  - **West Palms** suburbs, **Coral Beach** hotels with a Ferris wheel pier and a lighthouse, **The Docks** with cranes and container yards.
+  - **Solano Freeway**: an elevated ring road around the island with ocean views; it comes down to ground level in the middle of each side.
+  - **Solano International**: an airport island reached by a causeway off the freeway, with a terminal, hangars, a control tower, a lit runway and aircraft to steal.
+  - A full day/night cycle, rain, lit windows, neon and street-light pools.
+- **Flying.** A Skylark prop plane, a Vortex jet, an Albatross cargo plane and a Hornet helicopter wait at the airport. Taking one brings airport security after you.
 - **Driving.** Ten vehicle types, from the Pico compact to the Hauler truck and the Strongbox armored van, with arcade handling, handbrake drifts, crash damage, smoke, fire and explosions. Six stunt ramps pay unique stunt bonuses.
 - **A living street.** Lane-following traffic that stops at red lights and honks when blocked, pedestrians who walk the sidewalks, cross streets, dive out of your way, flee gunfire and sometimes fight back. Drivers get out and run when you take their car.
 - **Wanted system.** Five stars. Cops witness crimes, chase you through the street grid, box you in, get out and shoot or arrest you. SWAT trucks show up at four stars, and so does a helicopter with a searchlight that you can shoot down. Break line of sight long enough and the stars fade. A respray shop clears your record for $250.

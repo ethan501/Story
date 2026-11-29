@@ -438,3 +438,34 @@ export function makeRunwayTexture() {
   for (const sx of [-1, 1]) for (let y = 300; y < 700; y += 100) g.fillRect(W / 2 + sx * 6 * m - 1.2 * m, y, 2.4 * m, 50);
   return finish(c);
 }
+
+// Road segment: U spans the road width (W metres), V runs along it (40m per tile).
+export function makeRoadSegTexture(W, avenue) {
+  const PX = 16, w = Math.round(W * PX), H = 640; // 16 px per metre, 40m tall
+  const c = makeCanvas(w, H), g = c.getContext('2d');
+  const rnd = mulberry32(W * 7 + (avenue ? 1 : 0));
+  g.fillStyle = '#3a3b3f'; g.fillRect(0, 0, w, H);
+  for (let i = 0; i < w * H / 40; i++) { const v = 44 + rnd() * 28 | 0; g.fillStyle = rgb(v, v, v + 3); g.fillRect(rnd() * w, rnd() * H, 2, 2); }
+  for (let i = 0; i < 6; i++) { g.fillStyle = 'rgba(20,20,22,0.25)'; g.fillRect(rnd() * w, rnd() * H, 30 + rnd() * 60, 20 + rnd() * 80); } // patches
+  const X = (m) => (W / 2 + m) * PX;
+  const line = (m, wid, col, dash = 0) => {
+    g.fillStyle = col;
+    if (!dash) g.fillRect(X(m) - wid * PX / 2, 0, wid * PX, H);
+    else for (let y = 0; y < H; y += dash * 2 * PX) g.fillRect(X(m) - wid * PX / 2, y, wid * PX, dash * PX);
+  };
+  line(-W / 2 + 0.4, 0.15, '#d8d8d8'); line(W / 2 - 0.4, 0.15, '#d8d8d8');
+  if (avenue) {
+    line(-5.2, 0.15, '#e6e6e6', 3); line(5.2, 0.15, '#e6e6e6', 3);
+  } else {
+    line(-0.17, 0.12, '#e8c547'); line(0.17, 0.12, '#e8c547');
+    line(-4.6, 0.1, 'rgba(230,230,230,0.7)'); line(4.6, 0.1, 'rgba(230,230,230,0.7)'); // parking lane
+  }
+  return finish(c);
+}
+export function makeAsphaltTexture() {
+  const S = 256, c = makeCanvas(S, S), g = c.getContext('2d');
+  const rnd = mulberry32(3);
+  g.fillStyle = '#3a3b3f'; g.fillRect(0, 0, S, S);
+  for (let i = 0; i < 4000; i++) { const v = 44 + rnd() * 28 | 0; g.fillStyle = rgb(v, v, v + 3); g.fillRect(rnd() * S, rnd() * S, 2, 2); }
+  return finish(c);
+}

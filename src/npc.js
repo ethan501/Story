@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { createHuman, animateHuman, randomLook } from './character.js';
 import { clamp, rand, pick, angleDiff, chance } from './utils.js';
 import { circleVsAABB, circleVsOBB } from './physics.js';
-import { blockBounds, N, CURB, WATER_Y, districtOf } from './world.js';
+import { blockBounds, N, CURB, WATER_Y, districtOf, blockIdx } from './world.js';
 import { WEAPONS } from './weapons.js';
 
 const COP_LOOK = () => ({ skin: randomLook().skin, hair: '#222', shirt: '#1d3b6e', pants: '#14213d', shoes: '#111', cap: '#14213d', sleeves: '#1d3b6e' });
@@ -47,9 +47,8 @@ export class NPC {
 
   initPath() {
     const g = this.game;
-    const HALF = 480, CELL = 80;
-    const bx = clamp(Math.floor((this.x + HALF) / CELL), 0, N - 1);
-    const bz = clamp(Math.floor((this.z + HALF) / CELL), 0, N - 1);
+    const bx = clamp(blockIdx(this.x), 0, N - 1);
+    const bz = clamp(blockIdx(this.z), 0, N - 1);
     this.bx = bx; this.bz = bz;
     // nearest corner
     let best = 0, bd = Infinity;
@@ -432,8 +431,7 @@ export class NPCManager {
       this.spawnT = 0.15;
       const a = rand(0, Math.PI * 2), r = rand(45, 100);
       const sx = px + Math.cos(a) * r, sz = pz + Math.sin(a) * r;
-      const HALF = 480, CELL = 80;
-      const bx = Math.floor((sx + HALF) / CELL), bz = Math.floor((sz + HALF) / CELL);
+      const bx = blockIdx(sx), bz = blockIdx(sz);
       if (bx >= 0 && bz >= 0 && bx < N && bz < N) {
         const b = blockBounds(bx, bz);
         const side = Math.floor(rand(0, 4));

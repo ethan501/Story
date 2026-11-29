@@ -3,7 +3,7 @@ import { mulberry32, clamp } from './utils.js';
 import { rayAABB } from './physics.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
-  makeFacade, makeShopfront, makeWaterNormal, makeAdAtlas, makeBrickFacade, makeChainLink, makeFreewayTexture, makeRunwayTexture,
+  makeFacade, makeShopfront, makeWaterNormal, makeAdAtlas, makeBrickFacade, makeChainLink, makeFreewayTexture, makeRunwayTexture, makeRoadSegTexture, makeAsphaltTexture,
   makeWindowTextures, makeRoadTexture, makeConcreteTexture, makeGrassTexture,
   makeSandTexture, makeWoodTexture, makeGlowTexture,
 } from './textures.js';
@@ -17,15 +17,36 @@ export const CURB = 0.15;
 export const LAND = HALF + 40; // 520
 export const WATER_Y = -1.1;
 
-export const roadCoord = (i) => -HALF + i * CELL;
+// Irregular grid: big suburban blocks at the edges, tight blocks downtown.
+const BLOCK_SIZES = [100, 92, 84, 76, 64, 60, 60, 64, 76, 84, 92, 108];
+export const RC = [-HALF];
+for (const b of BLOCK_SIZES) RC.push(RC[RC.length - 1] + b);
+export const AVENUES = new Set([3, 6, 9]);
+export const roadW = (i) => (AVENUES.has(i) ? 24 : 16);
+export const MEDIAN = 1.2; // half-width of the planted median on avenues
+export const roadCoord = (i) => RC[Math.max(0, Math.min(N, i))];
+// index of the nearest road line to a coordinate
+export function nearestIdx(v) {
+  let best = 0, bd = Infinity;
+  for (let i = 0; i <= N; i++) { const d = Math.abs(v - RC[i]); if (d < bd) { bd = d; best = i; } }
+  return best;
+}
+// index of the block a coordinate falls in (-1 / N when outside the grid)
+export function blockIdx(v) {
+  if (v < RC[0]) return -1;
+  for (let i = 0; i < N; i++) if (v < RC[i + 1]) return i;
+  return N;
+}
+// lanes (offsets from the centreline) that traffic uses on road i
+export const lanesFor = (i) => (AVENUES.has(i) ? [3.2, 7.2] : [2.2]);
 // Solano International: its own island south of the city, joined by a causeway.
 export const AIRPORT = { minX: -400, maxX: 400, minZ: 590, maxZ: 840 };
 export const CAUSEWAY = { minX: -10, maxX: 10, minZ: 505, maxZ: 595 };
 const inRect = (r, x, z) => x >= r.minX && x <= r.maxX && z >= r.minZ && z <= r.maxZ;
 export function blockBounds(bx, bz) {
   return {
-    x0: roadCoord(bx) + ROAD / 2, x1: roadCoord(bx + 1) - ROAD / 2,
-    z0: roadCoord(bz) + ROAD / 2, z1: roadCoord(bz + 1) - ROAD / 2,
+    x0: roadCoord(bx) + roadW(bx) / 2, x1: roadCoord(bx + 1) - roadW(bx + 1) / 2,
+    z0: roadCoord(bz) + roadW(bz) / 2, z1: roadCoord(bz + 1) - roadW(bz + 1) / 2,
   };
 }
 
@@ -70,8 +91,7 @@ function rawTerrain(x, z) {
 export function terrainH(x, z) {
   const h = rawTerrain(x, z);
   if (h === 0) return 0;
-  const i = Math.round((x + 480) / 80), j = Math.round((z + 480) / 80);
-  const nx = -480 + i * 80, nz = -480 + j * 80;
+  const nx = RC[nearestIdx(x)], nz = RC[nearestIdx(z)];
   const d = Math.max(Math.abs(x - nx), Math.abs(z - nz));
   if (d > 14) return h;
   const hn = rawTerrain(nx, nz);
@@ -185,6 +205,26 @@ class GeoBuilder {
       this.nor.push(n[0] / l, n[1] / l, n[2] / l);
       this.col.push(color.r, color.g, color.b);
       this.uv.push(tile ? x / tile : 0.01, tile ? -z / tile : 0.01);
+    }
+    for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
+      const a = base + j * (nx + 1) + i, b = a + 1, c = a + nx + 1, d = c + 1;
+      this.idx.push(a, c, b, b, c, d);
+    }
+  }
+  // Quad on the ground with custom UV mapping, tessellated only where the terrain isn't flat.
+  groundQuad(x0, x1, z0, z1, yOff, uvFn, color, step = 6) {
+    const flat = terrainH(x0, z0) === 0 && terrainH(x1, z0) === 0 && terrainH(x0, z1) === 0 && terrainH(x1, z1) === 0 && terrainH((x0 + x1) / 2, (z0 + z1) / 2) === 0;
+    const nx = flat ? 1 : Math.max(1, Math.ceil((x1 - x0) / step)), nz = flat ? 1 : Math.max(1, Math.ceil((z1 - z0) / step));
+    const base = this.count;
+    for (let j = 0; j <= nz; j++) for (let i = 0; i <= nx; i++) {
+      const x = x0 + ((x1 - x0) * i) / nx, z = z0 + ((z1 - z0) * j) / nz;
+      const e = 0.6;
+      const dx = terrainH(x + e, z) - terrainH(x - e, z), dz = terrainH(x, z + e) - terrainH(x, z - e);
+      const n = [-dx, 2 * e, -dz], l = Math.hypot(n[0], n[1], n[2]);
+      this.pos.push(x, terrainH(x, z) + yOff, z);
+      this.nor.push(n[0] / l, n[1] / l, n[2] / l);
+      this.col.push(color.r, color.g, color.b);
+      const uv = uvFn(x, z); this.uv.push(uv[0], uv[1]);
     }
     for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
       const a = base + j * (nx + 1) + i, b = a + 1, c = a + nx + 1, d = c + 1;
@@ -339,11 +379,14 @@ export class World {
   }
   isRoad(x, z) {
     if (Math.abs(x) > HALF + ROAD / 2 || Math.abs(z) > HALF + ROAD / 2) return false;
-    const lx = ((x + HALF) % CELL + CELL) % CELL;
-    const lz = ((z + HALF) % CELL + CELL) % CELL;
-    const onX = lx < ROAD / 2 || lx > CELL - ROAD / 2;
-    const onZ = lz < ROAD / 2 || lz > CELL - ROAD / 2;
-    return onX || onZ;
+    const i = nearestIdx(x), j = nearestIdx(z);
+    const dx = Math.abs(x - RC[i]), dz = Math.abs(z - RC[j]);
+    const onX = dx < roadW(i) / 2, onZ = dz < roadW(j) / 2;
+    if (!onX && !onZ) return false;
+    // planted medians on avenues (outside intersections) are not road
+    if (onX && !onZ && AVENUES.has(i) && dx < MEDIAN) return false;
+    if (onZ && !onX && AVENUES.has(j) && dz < MEDIAN) return false;
+    return true;
   }
   // y: the height of whoever is asking. Elevated surfaces only count when you're up near them.
   groundHeight(x, z, y = 0.5) {
@@ -371,16 +414,12 @@ export class World {
   }
   // Ground height ignoring the sidewalk curb step (used for vertical velocity).
   smoothGround(x, z, y) { const h = this.groundHeight(x, z, y); return h - (this._curb || 0); }
-  nearestNode(x, z) {
-    const i = clamp(Math.round((x + HALF) / CELL), 0, N);
-    const j = clamp(Math.round((z + HALF) / CELL), 0, N);
-    return { i, j };
-  }
+  nearestNode(x, z) { return { i: nearestIdx(x), j: nearestIdx(z) }; }
   nodePos(i, j) { return { x: roadCoord(i), z: roadCoord(j) }; }
   // nearest point on a road centreline (for spawning)
   nearestRoadPoint(x, z) {
-    const ix = roadCoord(clamp(Math.round((x + HALF) / CELL), 0, N));
-    const iz = roadCoord(clamp(Math.round((z + HALF) / CELL), 0, N));
+    const ix = RC[nearestIdx(x)];
+    const iz = RC[nearestIdx(z)];
     const cx = clamp(x, -HALF, HALF), cz = clamp(z, -HALF, HALF);
     if (Math.abs(x - ix) < Math.abs(z - iz)) return { x: ix, z: cz, axis: 'z' };
     return { x: cx, z: iz, axis: 'x' };
@@ -390,7 +429,7 @@ export class World {
     if (inRect(AIRPORT, x, z)) return 'Solano International';
     if (inRect(CAUSEWAY, x, z)) return 'Airport Causeway';
     if (this.isWater(x, z)) return 'Port Solano Bay';
-    const bx = Math.floor((x + HALF) / CELL), bz = Math.floor((z + HALF) / CELL);
+    const bx = blockIdx(x), bz = blockIdx(z);
     if (bx < 0 || bz < 0 || bx >= N || bz >= N) return x > HALF ? (z < 0 ? 'Coral Beach' : 'The Docks') : 'Island Edge';
     return DISTRICT_NAMES[districtOf(bx, bz)];
   }
@@ -646,6 +685,103 @@ export class World {
       this.addCollider({ minX: cx0, maxX: cx1, minZ: cz0, maxZ: cz1, maxY: CURB + 1.3, type: 'prop' });
     };
 
+    // ---- everyday city buildings ----
+    const signs = [];
+    const brandCols = ['#e8322a', '#1f6fd6', '#16a35a', '#f2a81a', '#7a3ad6'];
+    const gasStation = (x0, x1, z0, z1) => {
+      walk.plane(x0, x1, z0, z1, CURB + 0.01, C('#9c9a94'));
+      const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2 + 2;
+      const brand = C(pick(brandCols));
+      // canopy on pillars
+      plain.box(cx - 11, cx + 11, 5.2, 6.0, cz - 7, cz + 7, C('#f2f2f2'));
+      neon.box(cx - 11.05, cx + 11.05, 5.4, 5.9, cz - 7.05, cz + 7.05, brand);
+      for (const [px, pz] of [[-8, -4], [8, -4], [-8, 4], [8, 4]]) {
+        plain.box(cx + px - 0.3, cx + px + 0.3, CURB, 5.2, cz + pz - 0.3, cz + pz + 0.3, C('#d8d8d8'));
+        this.addCollider({ minX: cx + px - 0.3, maxX: cx + px + 0.3, minZ: cz + pz - 0.3, maxZ: cz + pz + 0.3, maxY: 5.2, type: 'pole' });
+      }
+      for (const px of [-5, 5]) {
+        plain.box(cx + px - 0.9, cx + px + 0.9, CURB, CURB + 0.25, cz - 3.5, cz + 3.5, C('#cfcac0'));
+        for (const pz of [-1.8, 1.8]) plain.box(cx + px - 0.4, cx + px + 0.4, CURB + 0.25, 2.0, cz + pz - 0.3, cz + pz + 0.3, brand);
+        this.addCollider({ minX: cx + px - 0.9, maxX: cx + px + 0.9, minZ: cz - 3.5, maxZ: cz + 3.5, maxY: 2, type: 'prop' });
+      }
+      // kiosk shop at the back
+      const sx0 = x0 + 4, sx1 = x1 - 4, sz0 = z0 + 2, sz1 = z0 + 10;
+      plain.box(sx0, sx1, CURB, 4.5, sz0, sz1, C('#e8e4dc'));
+      neon.box(sx0, sx1, 3.6, 4.0, sz1, sz1 + 0.1, brand);
+      shop.face([sx0, CURB, sz1 + 0.04], [sx1 - sx0, 0, 0], [0, 3.3, 0], C('#ffffff'), [0, 0, (sx1 - sx0) / 6, 0, (sx1 - sx0) / 6, 1, 0, 1]);
+      addBuildingCollider(sx0, sx1, sz0, sz1, 4.5);
+      // price pylon
+      const py = { x: x1 - 3, z: z1 - 3 };
+      plain.box(py.x - 0.3, py.x + 0.3, CURB, 7, py.z - 0.3, py.z + 0.3, C('#555'));
+      signs.push({ text: 'GAS', sub: '$4.19', x: py.x, y: 8.5, z: py.z, w: 3.2, h: 3, col: brand.getStyle(), face: 'both' });
+      this.addCollider({ minX: py.x - 0.3, maxX: py.x + 0.3, minZ: py.z - 0.3, maxZ: py.z + 0.3, maxY: 10, type: 'pole' });
+    };
+    const stripMall = (x0, x1, z0, z1, frontZ1 = true) => {
+      walk.plane(x0, x1, z0, z1, CURB + 0.01, C('#6e6e72'));
+      const d = 14;
+      const bz0 = frontZ1 ? z0 + 1 : z1 - 1 - d, bz1 = bz0 + d;
+      const col = C(pick(['#e8dcc8', '#d8c8b0', '#f0e8dc', '#cfd6dc']));
+      plain.box(x0 + 1, x1 - 1, CURB, 6.5, bz0, bz1, col);
+      const fz = frontZ1 ? bz1 : bz0;
+      const dir = frontZ1 ? 1 : -1;
+      const L = x1 - x0 - 2;
+      shop.face(dir > 0 ? [x0 + 1, CURB, fz + 0.04] : [x1 - 1, CURB, fz - 0.04], [dir * L, 0, 0], [0, 4.2, 0], C('#ffffff'), [0, 0, L / 6, 0, L / 6, 1, 0, 1]);
+      const n = Math.floor(L / 9);
+      for (let k = 0; k < n; k++) {
+        const ax = x0 + 1.5 + k * (L / n), bx2 = ax + L / n - 1;
+        neon.box(ax, bx2, 4.6, 5.5, fz - (dir > 0 ? 0 : 0.15), fz + (dir > 0 ? 0.15 : 0), C(pick(neonCols)));
+      }
+      plain.box(x0 + 1, x1 - 1, 6.5, 7.2, fz - (dir > 0 ? 0 : 1.5), fz + (dir > 0 ? 1.5 : 0), C('#b8b0a0')); // canopy
+      addBuildingCollider(x0 + 1, x1 - 1, bz0, bz1, 6.5);
+      // parking in front
+      const pz = frontZ1 ? bz1 + 9 : bz0 - 9;
+      for (let x = x0 + 4; x < x1 - 3; x += 3.2) {
+        plain.box(x - 0.05, x + 0.05, CURB + 0.01, CURB + 0.02, pz - 2.6, pz + 2.6, C('#eee'));
+        if (rnd() < 0.4) this.parkedSpots.push({ x: x + 1.6, z: pz, h: frontZ1 ? Math.PI : 0 });
+      }
+      signs.push({ text: pick(['PALM PLAZA', 'BAYSIDE CENTER', 'SUNSET MALL', 'CORAL COURT']), sub: '', x: x1 - 3, y: 9, z: frontZ1 ? z1 - 2 : z0 + 2, w: 6, h: 2.2, col: '#1d3b6e', face: 'both' });
+      plain.box(x1 - 3.2, x1 - 2.8, CURB, 8, (frontZ1 ? z1 - 2 : z0 + 2) - 0.2, (frontZ1 ? z1 - 2 : z0 + 2) + 0.2, C('#555'));
+    };
+    const garage = (x0, x1, z0, z1) => {
+      const levels = 4 + Math.floor(rnd() * 3), lh = 3.2;
+      const col = C('#bdb8ae');
+      for (let l = 0; l <= levels; l++) {
+        const y = l * lh;
+        plain.box(x0, x1, y + (l ? 0 : CURB), y + 0.35 + (l ? 0 : CURB), z0, z1, col); // deck slab
+        if (l) {
+          // low parapet walls with gaps
+          plain.box(x0, x1, y + 0.35, y + 1.2, z0, z0 + 0.3, C('#cfcac0'));
+          plain.box(x0, x1, y + 0.35, y + 1.2, z1 - 0.3, z1, C('#cfcac0'));
+          plain.box(x0, x0 + 0.3, y + 0.35, y + 1.2, z0, z1, C('#cfcac0'));
+          plain.box(x1 - 0.3, x1, y + 0.35, y + 1.2, z0, z1, C('#cfcac0'));
+        }
+      }
+      for (let x = x0 + 0.3; x < x1; x += 8) for (let z = z0 + 0.3; z < z1; z += 8) plain.box(x, x + 0.6, CURB, levels * lh, z, z + 0.6, C('#a8a399'));
+      neon.box(x0 + 2, x0 + 9, levels * lh - 2.2, levels * lh - 0.8, z1, z1 + 0.15, C('#3dd6ff'));
+      addBuildingCollider(x0, x1, z0, z1, levels * lh + 1.2);
+      // a few cars on the top deck
+      for (let k = 0; k < 4; k++) this.landmarks.push({ kind: 'deckCar', x: x0 + 4 + rnd() * (x1 - x0 - 8), y: levels * lh + 0.35, z: z0 + 4 + rnd() * (z1 - z0 - 8), h: rnd() < 0.5 ? 0 : Math.PI });
+    };
+    const motel = (x0, x1, z0, z1) => {
+      walk.plane(x0, x1, z0, z1, CURB + 0.01, C('#7a7672'));
+      const col = C(pick(['#e8c8a0', '#d8e0d0', '#f0d0c0', '#c8d8e8']));
+      const bz0 = z0 + 1, bz1 = z0 + 10;
+      plain.box(x0 + 1, x1 - 1, CURB, 6.8, bz0, bz1, col);
+      plain.box(x0 + 1, x1 - 1, 3.3, 3.55, bz1, bz1 + 2, C('#b8b2a8')); // walkway
+      plain.box(x0 + 1, x1 - 1, 3.55, 4.5, bz1 + 1.9, bz1 + 2, C('#ececec')); // railing
+      plain.box(x0 + 1, x1 - 1, 6.8, 7.3, bz0 - 0.3, bz1 + 2.3, C('#7a3a2a'));
+      for (let x = x0 + 3; x < x1 - 2; x += 4.5) for (const y of [CURB, 3.55]) {
+        plain.box(x, x + 1.1, y, y + 2.2, bz1, bz1 + 0.05, C(pick(['#2f5f8f', '#8f2f2f', '#2f7f5f'])));
+        plain.box(x + 1.6, x + 3.1, y + 1.0, y + 2.0, bz1, bz1 + 0.05, C('#203040'));
+      }
+      addBuildingCollider(x0 + 1, x1 - 1, bz0, bz1, 7.3);
+      for (let x = x0 + 4; x < x1 - 3; x += 3.2) if (rnd() < 0.45) this.parkedSpots.push({ x, z: bz1 + 7, h: Math.PI, types: [['sedan', 40], ['compact', 30], ['van', 15], ['muscle', 15]] });
+      signs.push({ text: 'MOTEL', sub: pick(['VACANCY', 'NO VACANCY', 'WEEKLY RATES']), x: x1 - 4, y: 9.5, z: z1 - 3, w: 5, h: 3, col: '#c8142a', face: 'both' });
+      plain.box(x1 - 4.2, x1 - 3.8, CURB, 8, z1 - 3.2, z1 - 2.8, C('#555'));
+      this.addCollider({ minX: x1 - 4.3, maxX: x1 - 3.7, minZ: z1 - 3.3, maxZ: z1 - 2.7, maxY: 11, type: 'pole' });
+    };
+    this.signs = signs;
+
     // ---- Vista Heights: hillside villas ----
     const villaCols = ['#f4f1ea', '#ece6dc', '#f7f7f5', '#e6e0d4', '#d9d4cc'];
     const mansion = (x0, x1, z0, z1, faceSide) => {
@@ -773,7 +909,9 @@ export class World {
             const quads = [[lx0, mx - 1, lz0, mz - 1], [mx + 1, lx1, lz0, mz - 1], [lx0, mx - 1, mz + 1, lz1], [mx + 1, lx1, mz + 1, lz1]];
             for (const [qx0, qx1, qz0, qz1] of quads) {
               const r = rnd();
-              if (r < 0.5) walkup(qx0 + 1, qx1 - 1, qz0 + 1, qz1 - 1);
+              if (r < 0.1) motel(qx0, qx1, qz0, qz1);
+              else if (r < 0.16) gasStation(qx0, qx1, qz0, qz1);
+              else if (r < 0.5) walkup(qx0 + 1, qx1 - 1, qz0 + 1, qz1 - 1);
               else if (r < 0.8) shack(qx0, qx1, qz0, qz1);
               else {
                 // vacant lot: dirt, junk cars, a burning barrel
@@ -811,7 +949,10 @@ export class World {
           if (dist === 'residential') grass.terrainPlane(lx0, lx1, lz0, lz1, CURB + 0.005, C('#ffffff'), 8);
           else walk.terrainPlane(lx0, lx1, lz0, lz1, CURB + 0.005, C('#a8a49c'));
           setLift(base);
-          if (dist === 'residential') {
+          if (dist === 'residential' && rnd() < 0.15 && base === 0) {
+            setLift(0);
+            stripMall(lx0, lx1, lz0, lz1, rnd() < 0.5);
+          } else if (dist === 'residential') {
             setLift(0);
             const mx = (lx0 + lx1) / 2, mz = (lz0 + lz1) / 2;
             house(lx0, mx - 1, lz0, mz - 1);
@@ -825,6 +966,10 @@ export class World {
               const cx = (lx0 + lx1) / 2, cz = (lz0 + lz1) / 2;
               plain.box(cx - 0.6, cx + 0.6, h, h + 45, cz - 0.6, cz + 0.6, C('#d0d0d0'));
               neon.box(cx - 1, cx + 1, h + 44, h + 46, cz - 1, cz + 1, C('#ff2040'));
+            } else if (rnd() < 0.12) {
+              const mx = (lx0 + lx1) / 2;
+              garage(lx0 + 1, mx - 1, lz0 + 1, lz1 - 1);
+              tower(mx + 1, lx1 - 1, lz0 + 1, lz1 - 1, 60 + rnd() * 80, 'glass');
             } else if (rnd() < 0.35) {
               tower(lx0 + 1, lx1 - 1, lz0 + 1, lz1 - 1, 70 + rnd() * 90, rnd() < 0.5 ? 'glass' : 'office');
             } else {
@@ -836,7 +981,16 @@ export class World {
             }
           } else if (dist === 'midtown') {
             const mx = (lx0 + lx1) / 2, mz = (lz0 + lz1) / 2;
-            if (rnd() < 0.5) {
+            const r = rnd();
+            if (r < 0.14) {
+              gasStation(lx0, mx - 1, lz0, lz1);
+              tower(mx + 2, lx1, lz0, lz1, 12 + rnd() * 25, 'office');
+            } else if (r < 0.28) {
+              stripMall(lx0, lx1, lz0, lz1, rnd() < 0.5);
+            } else if (r < 0.4) {
+              garage(lx0 + 2, mx - 2, lz0 + 2, lz1 - 2);
+              tower(mx + 2, lx1, lz0, lz1, 14 + rnd() * 30, rnd() < 0.3 ? 'neon' : 'office');
+            } else if (r < 0.7) {
               tower(lx0, lx1, lz0, mz - 2, 12 + rnd() * 30, rnd() < 0.3 ? 'neon' : 'office');
               tower(lx0, mx - 2, mz + 2, lz1, 10 + rnd() * 25, 'office');
               tower(mx + 2, lx1, mz + 2, lz1, 10 + rnd() * 25, rnd() < 0.3 ? 'neon' : 'office');
@@ -1117,25 +1271,7 @@ export class World {
     addMesh(water, poolMat, false, true);
 
     // roads
-    const roadTex = makeRoadTexture();
-    const size = N * CELL + CELL; // 1040
-    roadTex.repeat.set(size / CELL, size / CELL);
-    this.roadMat = new THREE.MeshStandardMaterial({ map: roadTex, roughness: 0.88, metalness: 0 });
-    const road = new THREE.Mesh(new THREE.PlaneGeometry(size, size), this.roadMat);
-    road.rotation.x = -Math.PI / 2;
-    road.position.y = 0;
-    road.receiveShadow = true;
-    scene.add(road);
-    // roads that climb the hills (drawn on top of the flat road plane)
-    const hillRoad = new THREE.PlaneGeometry(440, 440, 110, 110);
-    hillRoad.rotateX(-Math.PI / 2);
-    hillRoad.translate(-280, 0, -280);
-    { const pa = hillRoad.attributes.position, uva = hillRoad.attributes.uv;
-      for (let i = 0; i < pa.count; i++) { const x = pa.getX(i), z = pa.getZ(i); pa.setY(i, terrainH(x, z) + 0.012); uva.setXY(i, (x + 520) / 1040, (520 - z) / 1040); }
-      hillRoad.computeVertexNormals(); }
-    const hr = new THREE.Mesh(hillRoad, this.roadMat);
-    hr.receiveShadow = true;
-    scene.add(hr);
+    this.buildRoads(addMesh);
 
     // sea
     this.seaNormal = makeWaterNormal();
@@ -1238,6 +1374,91 @@ export class World {
     this.lampHeads.setMatrixAt(l.index, m4); this.lampHeads.instanceMatrix.needsUpdate = true;
     m4.makeScale(0, 0, 0);
     this.lightPools.setMatrixAt(l.index, m4); this.lightPools.instanceMatrix.needsUpdate = true;
+  }
+
+  // Road surfaces: one textured strip per segment (streets / avenues), asphalt intersections,
+  // crosswalks, stop lines and planted medians on the avenues.
+  buildRoads(addMesh) {
+    const streets = new GeoBuilder(), aves = new GeoBuilder(), inter = new GeoBuilder(), paint = new GeoBuilder(), median = new GeoBuilder();
+    const white = C('#ffffff'), wc = C('#e4e4e4');
+    for (let i = 0; i <= N; i++) {
+      const Wi = roadW(i), B = AVENUES.has(i) ? aves : streets;
+      for (let j = 0; j < N; j++) {
+        // vertical road x = RC[i], segment between rows j and j+1
+        const za = RC[j] + roadW(j) / 2, zb = RC[j + 1] - roadW(j + 1) / 2;
+        B.groundQuad(RC[i] - Wi / 2, RC[i] + Wi / 2, za, zb, 0.01, (x, z) => [(x - RC[i] + Wi / 2) / Wi, z / 40], white);
+        // horizontal road z = RC[i], segment between columns j and j+1
+        const xa = RC[j] + roadW(j) / 2, xb = RC[j + 1] - roadW(j + 1) / 2;
+        B.groundQuad(xa, xb, RC[i] - Wi / 2, RC[i] + Wi / 2, 0.01, (x, z) => [(z - RC[i] + Wi / 2) / Wi, x / 40], white);
+        if (AVENUES.has(i)) {
+          median.terrainSlab(RC[i] - MEDIAN, RC[i] + MEDIAN, za + 2, zb - 2, 0.3, C('#5a8a3a'));
+          median.terrainSlab(xa + 2, xb - 2, RC[i] - MEDIAN, RC[i] + MEDIAN, 0.3, C('#5a8a3a'));
+          const mh = (a0, a1, b0, b1) => this.addCollider({ minX: a0, maxX: a1, minZ: b0, maxZ: b1, maxY: 0.45 + Math.max(terrainH(a0, b0), terrainH(a1, b1)), minY: -2, type: 'median' });
+          mh(RC[i] - MEDIAN, RC[i] + MEDIAN, za + 2, zb - 2); mh(xa + 2, xb - 2, RC[i] - MEDIAN, RC[i] + MEDIAN);
+          for (let t = za + 10; t < zb - 6; t += 22) this.palms.push({ x: RC[i], z: t, s: 0.95 });
+          for (let t = xa + 10; t < xb - 6; t += 22) this.palms.push({ x: t, z: RC[i], s: 0.95 });
+        }
+      }
+    }
+    // cars parked along the curbs of side streets
+    const prnd = mulberry32(4242);
+    const locs = Object.values(this.locations);
+    const clear = (x, z) => locs.every((l) => Math.hypot((l.rx ?? l.x) - x, (l.rz ?? l.z) - z) > 12) && Math.abs(fwyLateral(x, z)) > 10;
+    for (let i = 1; i < N; i++) {
+      if (AVENUES.has(i)) continue;
+      for (let j = 0; j < N; j++) {
+        const a = RC[j] + roadW(j) / 2 + 9, b = RC[j + 1] - roadW(j + 1) / 2 - 9;
+        for (let t = a; t < b; t += 11) for (const side of [-1, 1]) {
+          if (prnd() > 0.3) continue;
+          // vertical street: right-hand side of +z traffic is -x
+          let x = RC[i] + side * 6.1, z = t;
+          if (clear(x, z)) this.parkedSpots.push({ x, z, h: side < 0 ? 0 : Math.PI, curb: true });
+          // horizontal street
+          x = t; z = RC[i] + side * 6.1;
+          if (prnd() < 0.5 && clear(x, z)) this.parkedSpots.push({ x, z, h: side > 0 ? Math.PI / 2 : -Math.PI / 2, curb: true });
+        }
+      }
+    }
+    // intersections, crosswalks, stop lines
+    for (let i = 0; i <= N; i++) for (let j = 0; j <= N; j++) {
+      const x = RC[i], z = RC[j], hw = roadW(i) / 2, hd = roadW(j) / 2;
+      inter.groundQuad(x - hw, x + hw, z - hd, z + hd, 0.012, (px, pz) => [px / 8, pz / 8], white);
+      const stripe = (x0, x1, z0, z1) => paint.groundQuad(x0, x1, z0, z1, 0.03, () => [0.01, 0.01], wc, 8);
+      // crosswalks across the vertical road (north / south of the box)
+      for (const sz of [-1, 1]) {
+        if ((sz < 0 && j === 0) || (sz > 0 && j === N)) continue;
+        const z0 = sz > 0 ? z + hd + 0.6 : z - hd - 3.4;
+        for (let k = x - hw + 0.8; k < x + hw - 0.6; k += 1.3) stripe(k, k + 0.65, z0, z0 + 2.8);
+        // stop line on the incoming (right-hand) half
+        const sl = sz > 0 ? [x - hw + 0.4, x - 0.3] : [x + 0.3, x + hw - 0.4];
+        const zs = sz > 0 ? z + hd + 3.8 : z - hd - 4.2;
+        stripe(sl[0], sl[1], zs, zs + 0.4);
+      }
+      for (const sx of [-1, 1]) {
+        if ((sx < 0 && i === 0) || (sx > 0 && i === N)) continue;
+        const x0 = sx > 0 ? x + hw + 0.6 : x - hw - 3.4;
+        for (let k = z - hd + 0.8; k < z + hd - 0.6; k += 1.3) stripe(x0, x0 + 2.8, k, k + 0.65);
+        const sl = sx > 0 ? [z + 0.3, z + hd - 0.4] : [z - hd + 0.4, z - 0.3];
+        const xs = sx > 0 ? x + hw + 3.8 : x - hw - 4.2;
+        stripe(xs, xs + 0.4, sl[0], sl[1]);
+      }
+    }
+    const mk = (W, av) => new THREE.MeshStandardMaterial({ map: makeRoadSegTexture(W, av), roughness: 0.88 });
+    const streetMat = mk(16, false), aveMat = mk(24, true);
+    const asphalt = makeAsphaltTexture();
+    const interMat = new THREE.MeshStandardMaterial({ map: asphalt, roughness: 0.88 });
+    this.roadMats = [streetMat, aveMat, interMat];
+    this.roadMat = streetMat;
+    addMesh(streets, streetMat, false, true);
+    addMesh(aves, aveMat, false, true);
+    addMesh(inter, interMat, false, true);
+    addMesh(paint, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7 }), false, true);
+    addMesh(median, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 }), false, true);
+    // plain asphalt base under everything (covers seams), slightly lower
+    const baseTex = makeAsphaltTexture(); baseTex.repeat.set(130, 130);
+    const base = new THREE.Mesh(new THREE.PlaneGeometry(1040, 1040), new THREE.MeshStandardMaterial({ map: baseTex, roughness: 0.9 }));
+    base.rotation.x = -Math.PI / 2; base.position.y = -0.03; base.receiveShadow = true;
+    this.scene.add(base);
   }
 
   // Ring freeway: deck ribbon, embankment / pillars, barriers, lamps, colliders.
@@ -1402,6 +1623,32 @@ export class World {
     this.animated = [];
     const domeMat = std('#dfe3e8', 0.25, 0.85);
     const goldMat = std('#d9a93a', 0.25, 1);
+    // lit signs (gas, motel, malls)
+    this.signMats = [];
+    for (const sg of this.signs || []) {
+      const c = document.createElement('canvas'); c.width = 256; c.height = Math.round(256 * sg.h / sg.w);
+      const g = c.getContext('2d');
+      g.fillStyle = sg.col; g.fillRect(0, 0, c.width, c.height);
+      g.strokeStyle = 'rgba(255,255,255,0.8)'; g.lineWidth = 6; g.strokeRect(6, 6, c.width - 12, c.height - 12);
+      g.fillStyle = '#ffffff'; g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.font = `900 ${Math.min(72, c.height * (sg.sub ? 0.42 : 0.6))}px sans-serif`;
+      g.fillText(sg.text, c.width / 2, c.height * (sg.sub ? 0.36 : 0.52), c.width - 24);
+      if (sg.sub) { g.font = `700 ${c.height * 0.22}px sans-serif`; g.fillStyle = '#ffe9a0'; g.fillText(sg.sub, c.width / 2, c.height * 0.76, c.width - 24); }
+      const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+      const m = new THREE.MeshStandardMaterial({ map: t, emissiveMap: t, emissive: new THREE.Color('#ffffff'), emissiveIntensity: 0.3, roughness: 0.5 });
+      this.signMats.push(m);
+      const box = new THREE.Mesh(new THREE.BoxGeometry(sg.w, sg.h, 0.3), [std('#333'), std('#333'), std('#333'), std('#333'), m, m]);
+      box.position.set(sg.x, sg.y, sg.z); box.castShadow = true;
+      scene.add(box);
+    }
+    const deckCars = this.landmarks.filter((l) => l.kind === 'deckCar');
+    if (deckCars.length) {
+      const geo = new THREE.BoxGeometry(1.8, 1.3, 4.3).translate(0, 0.65, 0);
+      const im = new THREE.InstancedMesh(geo, new THREE.MeshPhysicalMaterial({ color: '#ffffff', metalness: 0.5, roughness: 0.35, clearcoat: 1 }), deckCars.length);
+      const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), cc = new THREE.Color();
+      deckCars.forEach((d, i) => { q.setFromAxisAngle(up, d.h); m4.compose(new THREE.Vector3(d.x, d.y, d.z), q, new THREE.Vector3(1, 1, 1)); im.setMatrixAt(i, m4); im.setColorAt(i, cc.set(['#c0392b', '#2980b9', '#ecf0f1', '#2c3e50', '#7f8c8d', '#111'][i % 6])); });
+      im.castShadow = true; scene.add(im);
+    }
     for (const l of this.landmarks) {
       if (l.kind === 'dome') {
         add(new THREE.SphereGeometry(l.r, 28, 14, 0, Math.PI * 2, 0, Math.PI / 2), domeMat, l.x, l.y, l.z);
@@ -1587,8 +1834,7 @@ export class World {
     const n = 0.9 + f * 1.8;
     this.neonMat.color.setRGB(n, n, n);
     // wet streets: darker and glossier
-    this.roadMat.roughness = 0.88 - rain * 0.62;
-    this.roadMat.color.setScalar(1 - rain * 0.35);
+    for (const m of this.roadMats) { m.roughness = 0.88 - rain * 0.62; m.color.setScalar(1 - rain * 0.35); }
     this.walkMat.roughness = 0.92 - rain * 0.5;
     this.adMat.emissiveIntensity = 0.12 + f * 0.9;
     this.fwyMat.roughness = 0.85 - rain * 0.55;
@@ -1598,6 +1844,7 @@ export class World {
     if (this.lighthouseBeam) this.lighthouseBeam.visible = f > 0.3;
     if (this.airLightMat) this.airLightMat.color.setRGB(0.8 + f * 2.5, 0.8 + f * 2.2, 0.7 + f * 1.4);
     if (this.airSignMat) this.airSignMat.emissiveIntensity = 0.3 + f * 1.2;
+    for (const m of this.signMats || []) m.emissiveIntensity = 0.25 + f * 1.3;
     if (this.lighthouseLamp) this.lighthouseLamp.material.color.setScalar(0.9 + f * 2.5);
   }
 
@@ -1631,8 +1878,9 @@ export class World {
     g.fillStyle = '#9a9a9a';
     for (let i = 0; i <= N; i++) {
       const r = roadCoord(i);
-      g.fillRect(X(r - ROAD / 2), Z(-HALF - ROAD / 2), ROAD * k, (N * CELL + ROAD) * k);
-      g.fillRect(X(-HALF - ROAD / 2), Z(r - ROAD / 2), (N * CELL + ROAD) * k, ROAD * k);
+      const w = roadW(i);
+      g.fillRect(X(r - w / 2), Z(-HALF - ROAD / 2), w * k, (N * CELL + ROAD) * k);
+      g.fillRect(X(-HALF - ROAD / 2), Z(r - w / 2), (N * CELL + ROAD) * k, w * k);
     }
     // blocks
     for (let bx = 0; bx < N; bx++) for (let bz = 0; bz < N; bz++) {

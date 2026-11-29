@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { N, roadCoord, CURB, terrainH } from './world.js';
+import { N, roadCoord, roadW, CURB, terrainH } from './world.js';
 
 const CYCLE = 18;
 const COL = { green: new THREE.Color('#2dff6a'), yellow: new THREE.Color('#ffc21a'), red: new THREE.Color('#ff2a2a') };
@@ -21,7 +21,7 @@ export class TrafficLights {
     const m = new THREE.Matrix4();
     let k = 0;
     for (let i = 0; i <= N; i++) for (let j = 0; j <= N; j++) {
-      const x = roadCoord(i) + 8.7, z = roadCoord(j) + 8.7;
+      const x = roadCoord(i) + roadW(i) / 2 + 0.7, z = roadCoord(j) + roadW(j) / 2 + 0.7;
       const ty = terrainH(x, z);
       m.makeTranslation(x, ty, z);
       this.poles.setMatrixAt(k, m); this.boxes.setMatrixAt(k, m);

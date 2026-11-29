@@ -470,7 +470,7 @@ export class Game {
       const v = this.vehicles[i];
       const d = Math.hypot(v.x - px, v.z - pz);
       const keep = v.persistent || v === p.vehicle || (v.isPolice && this.police.level > 0 && d < 400);
-      const tooFar = d > 230 || (v.dead && d > 100) || (v.sinking > 6);
+      const tooFar = d > 230 || (v.parkedSpot && v.driver == null && d > 160) || (v.dead && d > 100) || (v.sinking > 6);
       if (!keep && tooFar) {
         if (v.driver && v.driver.npc) v.driver.remove();
         v.remove();
@@ -487,7 +487,8 @@ export class Game {
       const i = Math.floor(rand(0, N + 1)), j = Math.floor(rand(0, N + 1));
       const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]].filter(([di, dj]) => i + di >= 0 && i + di <= N && j + dj >= 0 && j + dj <= N);
       const [di, dj] = pick(dirs);
-      const t = rand(12, 60);
+      const segLen = Math.abs(roadCoord(i + di) - roadCoord(i)) + Math.abs(roadCoord(j + dj) - roadCoord(j));
+      const t = rand(14, segLen - 24);
       const x = roadCoord(i) + di * t, z = roadCoord(j) + dj * t;
       const d = Math.hypot(x - px, z - pz);
       const inView = ((x - px) * camDir.x + (z - pz) * camDir.z) / (d || 1) > 0.5;
@@ -516,8 +517,8 @@ export class Game {
     for (const s of this.world.parkedSpots) {
       if (s.v) continue;
       const d = Math.hypot(s.x - px, s.z - pz);
-      if (d < 150 && d > 60) {
-        const v = new Vehicle(this, weighted([['sedan', 30], ['compact', 25], ['suv', 15], ['muscle', 10], ['sports', 8], ['van', 6]]), s.x, s.z, s.h + rand(-0.05, 0.05));
+      if (d < 130 && d > 50) {
+        const v = new Vehicle(this, weighted(s.types || [['sedan', 30], ['compact', 25], ['suv', 15], ['muscle', 10], ['sports', 8], ['van', 6]]), s.x, s.z, s.h + rand(-0.03, 0.03));
         v.parkedSpot = s; s.v = v;
         this.vehicles.push(v);
       }
