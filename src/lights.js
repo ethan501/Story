@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { N, roadCoord, CURB } from './world.js';
+import { N, roadCoord, CURB, terrainH } from './world.js';
 
 const CYCLE = 18;
 const COL = { green: new THREE.Color('#2dff6a'), yellow: new THREE.Color('#ffc21a'), red: new THREE.Color('#ff2a2a') };
@@ -22,12 +22,13 @@ export class TrafficLights {
     let k = 0;
     for (let i = 0; i <= N; i++) for (let j = 0; j <= N; j++) {
       const x = roadCoord(i) + 8.7, z = roadCoord(j) + 8.7;
-      m.makeTranslation(x, 0, z);
+      const ty = terrainH(x, z);
+      m.makeTranslation(x, ty, z);
       this.poles.setMatrixAt(k, m); this.boxes.setMatrixAt(k, m);
-      m.makeTranslation(x, 5.45 + CURB, z); this.lampX.setMatrixAt(k, m);
-      m.makeTranslation(x, 4.95 + CURB, z); this.lampZ.setMatrixAt(k, m);
+      m.makeTranslation(x, 5.45 + CURB + ty, z); this.lampX.setMatrixAt(k, m);
+      m.makeTranslation(x, 4.95 + CURB + ty, z); this.lampZ.setMatrixAt(k, m);
       this.lampX.setColorAt(k, COL.red); this.lampZ.setColorAt(k, COL.red);
-      game.world.addCollider({ minX: x - 0.15, maxX: x + 0.15, minZ: z - 0.15, maxZ: z + 0.15, maxY: 5.5, type: 'pole' });
+      game.world.addCollider({ minX: x - 0.15, maxX: x + 0.15, minZ: z - 0.15, maxZ: z + 0.15, maxY: 5.5 + ty, type: 'pole' });
       this.nodes.push({ i, j, k });
       k++;
     }

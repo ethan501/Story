@@ -336,3 +336,90 @@ export function makeAdAtlas() {
   t.anisotropy = 8;
   return t;
 }
+
+// Brick walk-up facade with punched windows, some boarded up, and street-level graffiti.
+export function makeBrickFacade() {
+  const rnd = mulberry32(808);
+  const S = 512, n = 8, cs = S / n;
+  const mk = () => { const c = makeCanvas(S, S); return [c, c.getContext('2d')]; };
+  const [cm, gm] = mk(), [ce, ge] = mk(), [cr, gr] = mk();
+  ge.fillStyle = '#000'; ge.fillRect(0, 0, S, S);
+  gr.fillStyle = rgb(0, 0.92 * 255, 0); gr.fillRect(0, 0, S, S);
+  // bricks
+  gm.fillStyle = '#d8d0c8'; gm.fillRect(0, 0, S, S);
+  const bh = 8, bw = 22;
+  for (let y = 0; y < S; y += bh) {
+    const off = (y / bh) % 2 ? bw / 2 : 0;
+    for (let x = -bw; x < S; x += bw) {
+      const v = 0.8 + rnd() * 0.3;
+      gm.fillStyle = rgb(225 * v, 215 * v, 205 * v);
+      gm.fillRect(x + off + 1, y + 1, bw - 2, bh - 2);
+    }
+  }
+  for (let j = 0; j < n; j++) {
+    for (let i = 0; i < n; i++) {
+      const x = i * cs + 14, y = j * cs + 10, w = cs - 28, h = cs - 18;
+      gm.fillStyle = '#e8e2d8'; gm.fillRect(x - 3, y - 4, w + 6, 5); gm.fillRect(x - 3, y + h, w + 6, 4); // lintel/sill
+      const boarded = rnd() < 0.12;
+      if (boarded) {
+        gm.fillStyle = '#7a6448'; gm.fillRect(x, y, w, h);
+        gm.strokeStyle = '#5a4630'; gm.lineWidth = 3;
+        for (let k = 0; k < 3; k++) { gm.beginPath(); gm.moveTo(x, y + 8 + k * 14); gm.lineTo(x + w, y + 4 + k * 14); gm.stroke(); }
+      } else {
+        const g = gm.createLinearGradient(x, y, x, y + h);
+        g.addColorStop(0, '#4a5a66'); g.addColorStop(1, '#1e262c');
+        gm.fillStyle = g; gm.fillRect(x, y, w, h);
+        gm.fillStyle = '#ddd'; gm.fillRect(x + w / 2 - 1, y, 2, h); gm.fillRect(x, y + h / 2 - 1, w, 2);
+        gr.fillStyle = RMf(0.1, 0.6); gr.fillRect(x, y, w, h);
+        if (rnd() < 0.35) {
+          const b = 0.5 + rnd() * 0.5;
+          ge.fillStyle = rnd() < 0.8 ? rgb(255 * b, 190 * b, 110 * b) : rgb(140 * b, 180 * b, 255 * b);
+          ge.fillRect(x, y, w, h);
+          if (rnd() < 0.6) { ge.fillStyle = 'rgba(0,0,0,0.6)'; ge.fillRect(x, y, w, h * (0.3 + rnd() * 0.4)); }
+        }
+      }
+    }
+  }
+  // graffiti tags along the bottom row (ground floor when ov = 0)
+  const tagCols = ['#ff3d9a', '#3dd6ff', '#ffe23d', '#7dff5a', '#ff7a1a', '#b48cff', '#ffffff'];
+  const words = ['SOUTH', 'KINGS', 'RAZE', 'ZEK', 'MOB', 'SKY', 'NOVA', 'BLAZE', '305', 'OG'];
+  for (let k = 0; k < 9; k++) {
+    const x = rnd() * S, y = S - 14 - rnd() * 40;
+    gm.save();
+    gm.translate(x, y); gm.rotate((rnd() - 0.5) * 0.25);
+    gm.font = `italic 900 ${22 + rnd() * 18}px sans-serif`;
+    gm.lineWidth = 5; gm.strokeStyle = '#111'; gm.fillStyle = tagCols[Math.floor(rnd() * tagCols.length)];
+    const w = words[Math.floor(rnd() * words.length)];
+    gm.strokeText(w, 0, 0); gm.fillText(w, 0, 0);
+    gm.restore();
+  }
+  return { map: finish(cm), emissive: finish(ce), rm: finish(cr, false) };
+}
+const RMf = (rough, metal) => rgb(0, rough * 255, metal * 255);
+
+export function makeChainLink() {
+  const S = 128, c = makeCanvas(S, S), g = c.getContext('2d');
+  g.clearRect(0, 0, S, S);
+  g.strokeStyle = '#b8bec4'; g.lineWidth = 3;
+  for (let k = -S; k < S * 2; k += 16) {
+    g.beginPath(); g.moveTo(k, 0); g.lineTo(k + S, S); g.stroke();
+    g.beginPath(); g.moveTo(k, S); g.lineTo(k + S, 0); g.stroke();
+  }
+  g.fillStyle = '#8a9096'; g.fillRect(0, 0, 6, S); g.fillRect(0, 0, S, 5); // post + top rail
+  return finish(c);
+}
+
+// Freeway deck: asphalt with lane lines running along V.
+export function makeFreewayTexture() {
+  const W = 256, H = 512, c = makeCanvas(W, H), g = c.getContext('2d');
+  const rnd = mulberry32(42);
+  g.fillStyle = '#3b3c40'; g.fillRect(0, 0, W, H);
+  for (let i = 0; i < 5000; i++) { const v = 45 + rnd() * 30 | 0; g.fillStyle = rgb(v, v, v + 3); g.fillRect(rnd() * W, rnd() * H, 2, 2); }
+  // deck is 14m wide across U; lines at edges, centre double yellow, lane dashes
+  const m = W / 14;
+  g.fillStyle = '#e0e0e0'; g.fillRect(0.5 * m, 0, 0.15 * m, H); g.fillRect(W - 0.65 * m, 0, 0.15 * m, H);
+  g.fillStyle = '#e8c547'; g.fillRect(7 * m - 0.3 * m, 0, 0.15 * m, H); g.fillRect(7 * m + 0.15 * m, 0, 0.15 * m, H);
+  g.fillStyle = '#e6e6e6';
+  for (let y = 0; y < H; y += 64) { g.fillRect(3.6 * m, y, 0.15 * m, 30); g.fillRect(10.3 * m, y, 0.15 * m, 30); }
+  return finish(c);
+}

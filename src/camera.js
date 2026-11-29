@@ -63,7 +63,7 @@ export class CameraRig {
     // smooth zoom in/out (snap in quickly, ease out)
     if (d < this.curDist) this.curDist = d; else this.curDist += (d - this.curDist) * Math.min(1, dt * 4);
     let px = tx + bx * this.curDist, py = ty + by * this.curDist, pz = tz + bz * this.curDist;
-    const gh = g.world.groundHeight(px, pz);
+    const gh = g.world.groundHeight(px, pz, py);
     if (py < gh + 0.4) py = gh + 0.4;
     if (this.shake > 0) {
       this.shake = Math.max(0, this.shake - dt * 1.5);

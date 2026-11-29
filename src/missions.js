@@ -201,11 +201,11 @@ class HotPackage extends Mission {
     const L = this.game.world.locations;
     this.say([
       ['Dex', "Ines says you can drive. Let's find out."],
-      ['Dex', "Van's out front. Package goes up to the old observatory, far north-west corner of the island."],
+      ['Dex', "Van's out front. Package goes up to the observatory on top of Vista Heights."],
       ['Dex', "Cops are already watching this place. Don't you dare lead them to the drop."],
     ]);
     this.van = this.vehicle('van', L.dex.rx, L.dex.rz + 10, 0, '#e8e8e8');
-    this.drop = { x: roadCoord(0) + 2, z: roadCoord(0) - 22 };
+    this.drop = this.game.world.observatory ? { ...this.game.world.observatory } : { x: roadCoord(0) + 2, z: roadCoord(0) - 22 };
     this.stage = 'getin';
     this.objective('Get in the <b style="color:#4da3ff">van</b>');
   }

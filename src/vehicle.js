@@ -334,7 +334,7 @@ export class Vehicle {
   update(dt) {
     const game = this.game, world = game.world, s = this.spec;
     const c = this.dead || this.sinking > 0 ? { throttle: 0, steer: 0, handbrake: 1 } : this.ctl;
-    const ground = world.groundHeight(this.x, this.z);
+    const ground = world.groundHeight(this.x, this.z, this.y);
     this.grounded = this.y <= ground + 0.08;
     const fx = Math.sin(this.h), fz = Math.cos(this.h), rx = -fz, rz = fx;
     let vf = this.vx * fx + this.vz * fz;
@@ -352,6 +352,10 @@ export class Vehicle {
         vf -= Math.sign(vf) * Math.min(Math.abs(vf), 2.2 * dt);
       }
       if (c.handbrake) vf -= Math.sign(vf) * Math.min(Math.abs(vf), 9 * dt);
+      // gravity pulls you down hills
+      const hl = s.len * 0.5;
+      const slope = (world.groundHeight(this.x + fx * hl, this.z + fz * hl, this.y) - world.groundHeight(this.x - fx * hl, this.z - fz * hl, this.y)) / s.len;
+      if (Math.abs(slope) < 1.2) { vf -= 9.8 * slope * dt * 0.85; this.slope = slope; }
       const wet = game.weather ? 1 - game.weather.rain * 0.22 : 1;
       const grip = (c.handbrake ? s.grip * 0.16 : s.grip * (Math.abs(vr) > 7 ? 0.55 : 1)) * wet;
       vr -= vr * Math.min(1, grip * dt);
@@ -374,14 +378,18 @@ export class Vehicle {
     this.x += this.vx * dt;
     this.z += this.vz * dt;
 
-    const g2 = world.groundHeight(this.x, this.z);
+    const g2 = world.groundHeight(this.x, this.z, this.y);
+    const sg = world.smoothGround(this.x, this.z, this.y);
     if (this.grounded) {
-      if (g2 >= ground - 0.35) {
-        this.vy = Math.min(14, (g2 - this.y) / Math.max(dt, 1e-3));
-        if (this.vy < 0) this.vy = 0;
-        this.y = g2;
-      } else {
+      const vNew = this.lastSG == null ? 0 : (sg - this.lastSG) / Math.max(dt, 1e-3);
+      // leave the ground when it falls away faster than gravity can pull us down (crests, ramp lips)
+      if (g2 < ground - 0.35 || (this.vy - vNew) / Math.max(dt, 1e-3) > 26) {
+        this.vy -= 22 * dt;
         this.y += this.vy * dt;
+        if (this.y < g2) this.y = g2;
+      } else {
+        this.vy = Math.max(-25, Math.min(18, vNew));
+        this.y = g2;
       }
     } else {
       this.y += this.vy * dt;
@@ -394,6 +402,7 @@ export class Vehicle {
       }
     }
 
+    this.lastSG = this.y <= g2 + 0.05 ? sg : null;
     // water
     if (world.isWater(this.x, this.z) && this.y < WATER_Y + 0.3) {
       this.sinking += dt;
@@ -430,7 +439,23 @@ export class Vehicle {
   syncModel(dt) {
     const g = this.model;
     g.position.set(this.x, this.y, this.z);
+    g.rotation.order = 'YXZ';
     g.rotation.y = this.h;
+    // tilt with the road surface (hills, ramps, freeway banks)
+    if (this.grounded) {
+      const w = this.game.world, s = this.spec;
+      const fx = Math.sin(this.h), fz = Math.cos(this.h), rx = -fz, rz = fx;
+      const hf = w.groundHeight(this.x + fx * s.len * 0.45, this.z + fz * s.len * 0.45, this.y), hb = w.groundHeight(this.x - fx * s.len * 0.45, this.z - fz * s.len * 0.45, this.y);
+      const hr = w.groundHeight(this.x + rx * s.wid * 0.45, this.z + rz * s.wid * 0.45, this.y), hl = w.groundHeight(this.x - rx * s.wid * 0.45, this.z - rz * s.wid * 0.45, this.y);
+      const tp = Math.abs(hf - hb) < 2 ? -Math.atan2(hf - hb, s.len * 0.9) : 0;
+      const tr = Math.abs(hr - hl) < 1 ? Math.atan2(hr - hl, s.wid * 0.9) : 0;
+      this.tiltP = (this.tiltP || 0) + (tp - (this.tiltP || 0)) * Math.min(1, dt * 12 || 1);
+      this.tiltR = (this.tiltR || 0) + (tr - (this.tiltR || 0)) * Math.min(1, dt * 12 || 1);
+    } else {
+      this.tiltP = (this.tiltP || 0) * 0.98; this.tiltR = (this.tiltR || 0) * 0.98;
+    }
+    g.rotation.x = this.tiltP || 0;
+    g.rotation.z = this.tiltR || 0;
     const body = this.parts.body;
     const roll = clamp((this.lateralSpeed || 0) * 0.012, -0.08, 0.08);
     const pitch = this.grounded ? clamp(-(this.ctl.throttle || 0) * 0.02, -0.04, 0.04) : clamp(-this.vy * 0.025, -0.35, 0.35);
@@ -458,7 +483,7 @@ export class Vehicle {
     for (const c of this.circles()) {
       const cand = world.query(c.x, c.z, c.r + 0.2);
       for (const col of cand) {
-        if (col.maxY < this.y + 0.3) continue;
+        if (col.maxY < this.y + 0.3 || col.minY > this.y + this.spec.hgt) continue;
         const res = circleVsAABB(c.x, c.z, c.r, col);
         if (!res) continue;
         if (col.type === 'lamp' && this.speed > 7) {

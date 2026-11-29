@@ -3,7 +3,7 @@ import { mulberry32, clamp } from './utils.js';
 import { rayAABB } from './physics.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
-  makeFacade, makeShopfront, makeWaterNormal, makeAdAtlas,
+  makeFacade, makeShopfront, makeWaterNormal, makeAdAtlas, makeBrickFacade, makeChainLink, makeFreewayTexture,
   makeWindowTextures, makeRoadTexture, makeConcreteTexture, makeGrassTexture,
   makeSandTexture, makeWoodTexture, makeGlowTexture,
 } from './textures.js';
@@ -25,28 +25,74 @@ export function blockBounds(bx, bz) {
   };
 }
 
-const PARKS = new Set(['2,3', '7,9', '4,6', '9,1', '5,0']);
-const PARKING = new Set(['3,8', '8,4', '6,10', '1,1']);
+const PARKS = new Set(['7,9', '4,6', '9,1', '5,0', '1,4']);
+const PARKING = new Set(['8,4', '6,10']);
 
 export function districtOf(bx, bz) {
   const k = bx + ',' + bz;
+  if (k === '2,2') return 'observatory';
+  if (k === '6,5') return 'plaza';
+  if (k === '8,8') return 'arena';
+  if (k === '2,10') return 'court';
   if (PARKS.has(k)) return 'park';
   if (PARKING.has(k)) return 'parking';
   if (bx >= 10 && bz >= 6) return 'industrial';
   if (bx >= 10) return 'beach';
   if (bx >= 4 && bx <= 7 && bz >= 3 && bz <= 7) return 'downtown';
+  if (bx <= 4 && bz <= 3) return 'rich';
+  if (bx <= 3 && bz >= 8) return 'hood';
   if (bx <= 3) return 'residential';
   return 'midtown';
 }
 
 export const DISTRICT_NAMES = {
   downtown: 'Downtown', midtown: 'Midtown', residential: 'West Palms', beach: 'Coral Beach',
-  industrial: 'The Docks', park: 'Park', parking: 'Midtown',
+  industrial: 'The Docks', park: 'Park', parking: 'Midtown', rich: 'Vista Heights', hood: 'Southside',
+  observatory: 'Vista Heights', plaza: 'Solano Plaza', arena: 'Midtown', court: 'Southside',
 };
+
+// ---------------------------------------------------------------- terrain
+// Hills of Vista Heights in the north-west; flat everywhere else.
+const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+const bump = (x, z, cx, cz, h, r) => { const d = Math.hypot(x - cx, z - cz) / r; return d >= 1 ? 0 : h * (0.5 + 0.5 * Math.cos(Math.PI * d)); };
+function rawTerrain(x, z) {
+  if (x > -60 || z > -60 || x < -500 || z < -500) return 0;
+  const w = smooth(-486, -430, x) * smooth(-486, -430, z) * (1 - smooth(-150, -84, x)) * (1 - smooth(-150, -84, z));
+  if (w <= 0) return 0;
+  const h = bump(x, z, -285, -300, 44, 200) + bump(x, z, -390, -170, 16, 110) + bump(x, z, -165, -390, 14, 110);
+  return h * w;
+}
+// Intersections on the hills are levelled off (like San Francisco), so fast cars catch air.
+export function terrainH(x, z) {
+  const h = rawTerrain(x, z);
+  if (h === 0) return 0;
+  const i = Math.round((x + 480) / 80), j = Math.round((z + 480) / 80);
+  const nx = -480 + i * 80, nz = -480 + j * 80;
+  const d = Math.max(Math.abs(x - nx), Math.abs(z - nz));
+  if (d > 14) return h;
+  const hn = rawTerrain(nx, nz);
+  const t = d < 9 ? 1 : 1 - (d - 9) / 5;
+  return h + (hn - h) * t;
+}
+
+// ---------------------------------------------------------------- freeway
+// Elevated ring road around the island over the coastal strip. Dips to ground level mid-way along each side.
+export const FWY = { D: 504, R: 46, half: 7, top: 9.5 };
+// signed distance (metres) from the freeway centreline (rounded square)
+export function fwyLateral(x, z) {
+  const k = FWY.D - FWY.R;
+  const qx = Math.abs(x) - k, qz = Math.abs(z) - k;
+  const ox = Math.max(qx, 0), oz = Math.max(qz, 0);
+  return Math.hypot(ox, oz) + Math.min(Math.max(qx, qz), 0) - FWY.R;
+}
+export function fwyDeckY(x, z) {
+  const t = Math.abs(x) > Math.abs(z) ? Math.abs(z) : Math.abs(x); // distance from the middle of this side
+  return CURB + (FWY.top - CURB) * smooth(24, 120, t);
+}
 
 // Simple geometry accumulator: boxes, quads, triangles with UV + vertex colour.
 class GeoBuilder {
-  constructor() { this.pos = []; this.nor = []; this.uv = []; this.col = []; this.idx = []; }
+  constructor() { this.pos = []; this.nor = []; this.uv = []; this.col = []; this.idx = []; this.lift = 0; }
   get count() { return this.pos.length / 3; }
   face(bl, R, U, color, uv) {
     // bl: bottom-left corner, R: right vector, U: up vector (seen from outside)
@@ -63,7 +109,7 @@ class GeoBuilder {
     ];
     const uvs = uv || [0.01, 0.01, 0.01, 0.01, 0.01, 0.01, 0.01, 0.01];
     for (let i = 0; i < 4; i++) {
-      this.pos.push(pts[i][0], pts[i][1], pts[i][2]);
+      this.pos.push(pts[i][0], pts[i][1] + this.lift, pts[i][2]);
       this.nor.push(nx / l, ny / l, nz / l);
       this.col.push(color.r, color.g, color.b);
       this.uv.push(uvs[i * 2], uvs[i * 2 + 1]);
@@ -77,7 +123,7 @@ class GeoBuilder {
     const l = Math.hypot(nx, ny, nz) || 1;
     const b = this.count;
     for (const p of [a, b2, c]) {
-      this.pos.push(p[0], p[1], p[2]);
+      this.pos.push(p[0], p[1] + this.lift, p[2]);
       this.nor.push(nx / l, ny / l, nz / l);
       this.col.push(color.r, color.g, color.b);
       this.uv.push(0.01, 0.01);
@@ -119,6 +165,46 @@ class GeoBuilder {
       this.tri([x0, y, z1], [x1, y, z1], [xm, y + h, z1], color);
       this.tri([x1, y, z0], [x0, y, z0], [xm, y + h, z0], color);
     }
+  }
+  // Horizontal surface that follows the terrain (tessellated only where it isn't flat).
+  terrainPlane(x0, x1, z0, z1, yOff, color, tile = 0, step = 4) {
+    const flat = terrainH(x0, z0) === 0 && terrainH(x1, z0) === 0 && terrainH(x0, z1) === 0 && terrainH(x1, z1) === 0 && terrainH((x0 + x1) / 2, (z0 + z1) / 2) === 0;
+    if (flat) { const l = this.lift; this.lift = 0; this.plane(x0, x1, z0, z1, yOff, color, tile); this.lift = l; return; }
+    const nx = Math.max(1, Math.ceil((x1 - x0) / step)), nz = Math.max(1, Math.ceil((z1 - z0) / step));
+    const base = this.count;
+    for (let j = 0; j <= nz; j++) for (let i = 0; i <= nx; i++) {
+      const x = x0 + ((x1 - x0) * i) / nx, z = z0 + ((z1 - z0) * j) / nz;
+      const e = 0.6;
+      const dx = terrainH(x + e, z) - terrainH(x - e, z), dz = terrainH(x, z + e) - terrainH(x, z - e);
+      const n = [-dx, 2 * e, -dz], l = Math.hypot(n[0], n[1], n[2]);
+      this.pos.push(x, terrainH(x, z) + yOff, z);
+      this.nor.push(n[0] / l, n[1] / l, n[2] / l);
+      this.col.push(color.r, color.g, color.b);
+      this.uv.push(tile ? x / tile : 0.01, tile ? -z / tile : 0.01);
+    }
+    for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
+      const a = base + j * (nx + 1) + i, b = a + 1, c = a + nx + 1, d = c + 1;
+      this.idx.push(a, c, b, b, c, d);
+    }
+  }
+  // Raised slab (sidewalk) following the terrain: top surface + curb faces.
+  terrainSlab(x0, x1, z0, z1, top, color) {
+    this.terrainPlane(x0, x1, z0, z1, top, color, 0, 4);
+    const skirt = (ax, az, bx, bz) => {
+      const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / 4));
+      for (let k = 0; k < n; k++) {
+        const t0 = k / n, t1 = (k + 1) / n;
+        const xa = ax + (bx - ax) * t0, za = az + (bz - az) * t0, xb = ax + (bx - ax) * t1, zb = az + (bz - az) * t1;
+        const ya = terrainH(xa, za), yb = terrainH(xb, zb);
+        const b = this.count;
+        const nx = zb - za, nz = -(xb - xa), l = Math.hypot(nx, nz) || 1;
+        for (const [x, y, z] of [[xa, ya - 0.3, za], [xb, yb - 0.3, zb], [xb, yb + top, zb], [xa, ya + top, za]]) {
+          this.pos.push(x, y, z); this.nor.push(nx / l, 0, nz / l); this.col.push(color.r, color.g, color.b); this.uv.push(0.01, 0.01);
+        }
+        this.idx.push(b, b + 1, b + 2, b, b + 2, b + 3);
+      }
+    };
+    skirt(x0, z1, x1, z1); skirt(x1, z0, x0, z0); skirt(x1, z1, x1, z0); skirt(x0, z0, x0, z1);
   }
   build() {
     const g = new THREE.BufferGeometry();
@@ -227,6 +313,13 @@ export class World {
     const dx = bx - ax, dy = by - ay, dz = bz - az;
     const L = Math.hypot(dx, dy, dz);
     if (L < 0.01) return true;
+    // hills block the view
+    if ((ax < -60 && az < -60) || (bx < -60 && bz < -60)) {
+      for (let k = 1; k < 8; k++) {
+        const t = k / 8, x = ax + dx * t, z = az + dz * t;
+        if (ay + dy * t < terrainH(x, z) + 0.2) return false;
+      }
+    }
     const hit = this.raycast(ax, ay, az, dx / L, dy / L, dz / L, L);
     if (!hit) return true;
     return hit.t > L - 0.5;
@@ -247,23 +340,32 @@ export class World {
     const onZ = lz < ROAD / 2 || lz > CELL - ROAD / 2;
     return onX || onZ;
   }
-  groundHeight(x, z) {
+  // y: the height of whoever is asking. Elevated surfaces only count when you're up near them.
+  groundHeight(x, z, y = 0.5) {
     let h;
     if (this.isWater(x, z)) {
       h = -4;
       for (const p of this.piers) if (x >= p.minX && x <= p.maxX && z >= p.minZ && z <= p.maxZ) h = 0.4;
-    } else if (this.isRoad(x, z)) h = 0;
-    else h = CURB;
+    } else if (this.isRoad(x, z)) h = terrainH(x, z);
+    else h = terrainH(x, z) + CURB;
+    this._curb = h > terrainH(x, z) + 0.1 && !this.isRoad(x, z) && h - terrainH(x, z) < CURB + 0.01 ? CURB : 0;
+    if (Math.abs(fwyLateral(x, z)) <= FWY.half + 0.6) {
+      const d = fwyDeckY(x, z);
+      if (d <= y + 1.6 && d > h) { h = d; this._curb = 0; }
+    }
     for (const r of this.ramps) {
       const rx = x - r.x, rz = z - r.z;
       const u = rx * r.dx + rz * r.dz;
       const v = -rx * r.dz + rz * r.dx;
       if (u >= 0 && u <= r.len && Math.abs(v) <= r.w / 2) {
-        h = Math.max(h, CURB + (r.h * u) / r.len);
+        const rh = CURB + (r.h * u) / r.len;
+        if (rh > h) { h = rh; this._curb = 0; }
       }
     }
     return h;
   }
+  // Ground height ignoring the sidewalk curb step (used for vertical velocity).
+  smoothGround(x, z, y) { const h = this.groundHeight(x, z, y); return h - (this._curb || 0); }
   nearestNode(x, z) {
     const i = clamp(Math.round((x + HALF) / CELL), 0, N);
     const j = clamp(Math.round((z + HALF) / CELL), 0, N);
@@ -279,6 +381,7 @@ export class World {
     return { x: cx, z: iz, axis: 'x' };
   }
   districtAt(x, z) {
+    if (Math.abs(fwyLateral(x, z)) < 8) return 'Solano Freeway';
     if (this.isWater(x, z)) return 'Port Solano Bay';
     const bx = Math.floor((x + HALF) / CELL), bz = Math.floor((z + HALF) / CELL);
     if (bx < 0 || bz < 0 || bx >= N || bz >= N) return x > HALF ? (z < 0 ? 'Coral Beach' : 'The Docks') : 'Island Edge';
@@ -304,11 +407,19 @@ export class World {
     const neon = new GeoBuilder();
     const wood = new GeoBuilder();
     const water = new GeoBuilder();    // pools/ponds
+    const brick = new GeoBuilder();    // Southside brick walk-ups
+    const villa = new GeoBuilder();    // Vista Heights glass walls
+    const fence = new GeoBuilder();    // chain-link (alpha texture)
+    const builders = [bld, gls, shop, ads, plain, walk, grass, sand, neon, wood, water, brick, villa, fence];
+    const setLift = (v) => { for (const b of builders) b.lift = v; };
+    const baseMax = (x0, x1, z0, z1) => Math.max(terrainH(x0, z0), terrainH(x1, z0), terrainH(x0, z1), terrainH(x1, z1), terrainH((x0 + x1) / 2, (z0 + z1) / 2));
+    const baseAt = (x0, x1, z0, z1) => Math.min(terrainH(x0, z0), terrainH(x1, z0), terrainH(x0, z1), terrainH(x1, z1), terrainH((x0 + x1) / 2, (z0 + z1) / 2));
+    this.landmarks = [];
 
     this.trees = [];
     this.palms = [];
 
-    const addBuildingCollider = (x0, x1, z0, z1, h) => this.addCollider({ minX: x0, maxX: x1, minZ: z0, maxZ: z1, maxY: h, type: 'building' });
+    const addBuildingCollider = (x0, x1, z0, z1, h) => this.addCollider({ minX: x0, maxX: x1, minZ: z0, maxZ: z1, maxY: h + bld.lift, minY: bld.lift - 3, type: 'building' });
 
     const pastel = ['#f4d6c6', '#f7e7b4', '#c9e4de', '#f2c6d8', '#d9d4f2', '#fff1e0', '#bfe3f2'];
     const office = ['#c8ccd2', '#a9b4c2', '#d6d1c4', '#9fb1bd', '#e0dcd2', '#b7c2c9', '#8d9aa6', '#c2b49c'];
@@ -420,6 +531,8 @@ export class World {
       const floors = rnd() < 0.35 ? 2 : 1;
       const h = floors * 3.4;
       const col = C(pick(houseCols));
+      setLift(baseMax(x0, x1, z0, z1));
+      plain.box(x0 - 0.3, x1 + 0.3, -8, CURB + 0.1, z0 - 0.3, z1 + 0.3, C('#8d8478'));
       bld.box(x0, x1, CURB, h, z0, z1, col, { su: w / 2 * 8 / 2.2, sv: 3.4 * 8, ou: 0, ov: 0.25 }, false);
       const alongX = w > d;
       plain.roof(x0 - 0.5, x1 + 0.5, z0 - 0.5, z1 + 0.5, h, 2 + rnd() * 1.2, C(pick(roofCols)), alongX);
@@ -436,6 +549,7 @@ export class World {
       // yard trees
       if (rnd() < 0.8) this.trees.push({ x: px0 + 2.5, z: pz0 + 2.5, s: 0.8 + rnd() * 0.6 });
       if (rnd() < 0.5) this.trees.push({ x: px1 - 2.5, z: pz1 - 2.5, s: 0.8 + rnd() * 0.6 });
+      setLift(0);
     };
 
     const warehouse = (x0, x1, z0, z1) => {
@@ -461,41 +575,147 @@ export class World {
       }
     };
 
+    // ---- Southside: brick walk-ups with fire escapes, water tanks, graffiti ----
+    const brickCols = ['#b0624a', '#9a5040', '#c07a5a', '#8a4a3a', '#a86a50', '#7d5a4a'];
+    const walkup = (x0, x1, z0, z1) => {
+      const floors = 3 + Math.floor(rnd() * 2);
+      const h = floors * 3.2 + 0.6;
+      brick.box(x0, x1, 0, h, z0, z1, C(pick(brickCols)), { su: 22, sv: 25.6, ou: Math.floor(rnd() * 8) / 8, ov: 0 });
+      addBuildingCollider(x0, x1, z0, z1, h);
+      plain.box(x0 - 0.15, x1 + 0.15, h, h + 0.6, z0 - 0.15, z1 + 0.15, C('#6b5a50')); // cornice
+      // fire escape on a street-facing side
+      const side = Math.floor(rnd() * 4), dark = C('#2a2c2e');
+      for (let f = 1; f < floors; f++) {
+        const y = f * 3.2;
+        const mid = rnd() < 0.5 ? 0.3 : 0.6;
+        if (side < 2) {
+          const zf = side === 0 ? z1 : z0 - 1.2, cx = x0 + (x1 - x0) * mid;
+          plain.box(cx - 3, cx + 3, y, y + 0.1, zf, zf + 1.2, dark);
+          plain.box(cx - 3, cx + 3, y + 0.95, y + 1.0, zf + (side === 0 ? 1.15 : 0), zf + (side === 0 ? 1.2 : 0.05), dark);
+          plain.box(cx + 2.95, cx + 3, y - 3.2, y + 1, zf + 0.55, zf + 0.65, dark);
+        } else {
+          const xf = side === 2 ? x1 : x0 - 1.2, cz = z0 + (z1 - z0) * mid;
+          plain.box(xf, xf + 1.2, y, y + 0.1, cz - 3, cz + 3, dark);
+          plain.box(xf + (side === 2 ? 1.15 : 0), xf + (side === 2 ? 1.2 : 0.05), y + 0.95, y + 1.0, cz - 3, cz + 3, dark);
+          plain.box(xf + 0.55, xf + 0.65, y - 3.2, y + 1, cz + 2.95, cz + 3, dark);
+        }
+      }
+      // rooftop water tank
+      if (rnd() < 0.6) {
+        const tx = x0 + 3 + rnd() * (x1 - x0 - 6), tz = z0 + 3 + rnd() * (z1 - z0 - 6);
+        for (const [ox, oz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) plain.box(tx + ox * 0.9 - 0.08, tx + ox * 0.9 + 0.08, h, h + 2.2, tz + oz * 0.9 - 0.08, tz + oz * 0.9 + 0.08, C('#3a3330'));
+        this.landmarks.push({ kind: 'tank', x: tx, y: h + 2.2 + brick.lift, z: tz });
+      }
+      // corner store at street level sometimes
+      if (rnd() < 0.35) shopfront(x0, x1, z0, z1);
+    };
+    const shack = (x0, x1, z0, z1) => {
+      const w = 8 + rnd() * 3, d = 8 + rnd() * 2;
+      const cx = (x0 + x1) / 2 + (rnd() - 0.5) * 3, cz = (z0 + z1) / 2 + (rnd() - 0.5) * 3;
+      const col = C(pick(['#a89a7c', '#8c9a8a', '#b8a58a', '#9a8a90', '#a0a8b0']));
+      bld.box(cx - w / 2, cx + w / 2, CURB, 3.4, cz - d / 2, cz + d / 2, col, { su: w * 1.8, sv: 27.2, ou: 0, ov: 0.25 }, false);
+      plain.roof(cx - w / 2 - 0.4, cx + w / 2 + 0.4, cz - d / 2 - 0.4, cz + d / 2 + 0.4, 3.4, 1.4, C('#55504a'), w > d);
+      addBuildingCollider(cx - w / 2, cx + w / 2, cz - d / 2, cz + d / 2, 5);
+      chainFence(x0 + 0.5, x1 - 0.5, z0 + 0.5, z1 - 0.5);
+    };
+    const chainFence = (x0, x1, z0, z1, gapSide = 1) => {
+      const H = 1.9, white = C('#ffffff');
+      const side = (ax, az, bx, bz) => {
+        const L = Math.hypot(bx - ax, bz - az);
+        fence.face([ax, CURB, az], [bx - ax, 0, bz - az], [0, H, 0], white, [0, 0, L / 2, 0, L / 2, 1, 0, 1]);
+        fence.face([bx, CURB, bz], [ax - bx, 0, az - bz], [0, H, 0], white, [0, 0, L / 2, 0, L / 2, 1, 0, 1]);
+        this.addCollider({ minX: Math.min(ax, bx) - 0.05, maxX: Math.max(ax, bx) + 0.05, minZ: Math.min(az, bz) - 0.05, maxZ: Math.max(az, bz) + 0.05, maxY: H + 0.2, type: 'fence' });
+      };
+      const gm = (x0 + x1) / 2;
+      if (gapSide === 1) { side(x0, z1, gm - 2, z1); side(gm + 2, z1, x1, z1); } else side(x0, z1, x1, z1);
+      side(x1, z1, x1, z0); side(x1, z0, x0, z0); side(x0, z0, x0, z1);
+    };
+    const junkCar = (x, z, rot) => {
+      const L = 4.4, W = 1.8, ca = Math.cos(rot), sa = Math.sin(rot);
+      const cx0 = x - (Math.abs(ca) * W + Math.abs(sa) * L) / 2, cx1 = x + (Math.abs(ca) * W + Math.abs(sa) * L) / 2;
+      const cz0 = z - (Math.abs(sa) * W + Math.abs(ca) * L) / 2, cz1 = z + (Math.abs(sa) * W + Math.abs(ca) * L) / 2;
+      plain.box(cx0, cx1, CURB + 0.1, CURB + 0.75, cz0, cz1, C(pick(['#5a3a2a', '#3a3a3a', '#6a5a3a'])));
+      plain.box(cx0 + 0.3, cx1 - 0.3, CURB + 0.75, CURB + 1.3, cz0 + 0.5, cz1 - 0.8, C('#2a2624'));
+      this.addCollider({ minX: cx0, maxX: cx1, minZ: cz0, maxZ: cz1, maxY: CURB + 1.3, type: 'prop' });
+    };
+
+    // ---- Vista Heights: hillside villas ----
+    const villaCols = ['#f4f1ea', '#ece6dc', '#f7f7f5', '#e6e0d4', '#d9d4cc'];
+    const mansion = (x0, x1, z0, z1, faceSide) => {
+      const W = x1 - x0, D = z1 - z0;
+      const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
+      // hedge wall (follows the slope) with a gate gap on the street side
+      const hedge = C('#2f5a2a'), hh = 2.2;
+      const hw = (a0, a1, b0, b1) => { setLift(0); plain.terrainSlab(a0, a1, b0, b1, hh, hedge); this.addCollider({ minX: a0, maxX: a1, minZ: b0, maxZ: b1, maxY: hh + baseMax(a0, a1, b0, b1), minY: baseAt(a0, a1, b0, b1) - 3, type: 'fence' }); };
+      hw(x0, cx - 4, z1 - 0.8, z1); hw(cx + 4, x1, z1 - 0.8, z1);
+      hw(x0, x1, z0, z0 + 0.8); hw(x0, x0 + 0.8, z0, z1); hw(x1 - 0.8, x1, z0, z1);
+      // the house sits on a terrace levelled to the highest point of its footprint
+      setLift(baseMax(x0 + 3, x1 - 3, z0 + 3, z1 - 3));
+      plain.box(x0 + 3, x1 - 3, -16, CURB + 0.2, z0 + 3, z1 - 3, C('#cfc6b6'));
+      // main volume: two stacked, offset white boxes with glass walls
+      const col = C(pick(villaCols));
+      const ax0 = x0 + 8, ax1 = x0 + 8 + W * 0.5, az0 = z0 + 7, az1 = z0 + 7 + D * 0.42;
+      plain.box(ax0, ax1, CURB, 4.2, az0, az1, col);
+      villa.box(ax0 + 0.6, ax1 - 0.6, CURB, 4.0, az1, az1 + 0.06, C('#ffffff'), { su: 4, sv: 4, ou: 0, ov: 0 }, false);
+      const bx0 = ax0 + W * 0.18, bx1 = Math.min(x1 - 6, bx0 + W * 0.5), bz0 = az0 - 1, bz1 = az1 + 3;
+      plain.box(bx0, bx1, 4.2, 7.6, bz0, bz1, col);
+      villa.box(bx0 + 0.6, bx1 - 0.6, 4.4, 7.4, bz1, bz1 + 0.06, C('#ffffff'), { su: 4, sv: 4, ou: 0, ov: 0 }, false);
+      plain.box(bx0 - 0.8, bx1 + 0.8, 7.6, 7.85, bz0 - 0.8, bz1 + 1.6, C('#e8e4dc')); // roof slab overhang
+      plain.box(ax0 - 0.6, ax1 + 0.6, 4.2, 4.4, az1, az1 + 2.4, C('#e8e4dc')); // terrace canopy
+      addBuildingCollider(ax0, ax1, az0, az1, 4.4);
+      addBuildingCollider(bx0, bx1, bz0, bz1, 7.9);
+      // garage + driveway with a nice car
+      const gx0 = x1 - 16, gz0 = z0 + 7;
+      plain.box(gx0, gx0 + 9, CURB, 3.4, gz0, gz0 + 7, col);
+      plain.box(gx0 + 1, gx0 + 8, CURB, 2.8, gz0 + 7, gz0 + 7.05, C('#3a3f45'));
+      addBuildingCollider(gx0, gx0 + 9, gz0, gz0 + 7, 3.4);
+      wood.box(cx - 3, cx + 3, CURB - 0.1, CURB + 0.02, gz0 + 7, z1 - 1, C('#9a9590'));
+      this.parkedSpots.push({ x: gx0 + 4.5, z: gz0 + 11, h: 0, types: [['sports', 40], ['suv', 30], ['muscle', 20], ['sedan', 10]] });
+      // infinity pool and deck
+      const px0 = ax0, pz0 = az1 + 4;
+      wood.box(px0 - 1.5, px0 + 16, CURB, CURB + 0.25, pz0 - 1.5, pz0 + 8.5, C('#ffffff'));
+      water.plane(px0, px0 + 14.5, pz0, pz0 + 7, CURB + 0.27, C('#36d0f0'));
+      this.landmarks.push({ kind: 'poolLight', x: px0 + 7, y: CURB + 0.3 + water.lift, z: pz0 + 3.5 });
+      // palms and loungers
+      for (let k = 0; k < 4; k++) this.palms.push({ x: x0 + 3 + rnd() * (W - 6), z: z0 + 2.5 + (k % 2) * (D - 5), s: 0.9 + rnd() * 0.4 });
+      for (let k = 0; k < 3; k++) plain.box(px0 + 2 + k * 3, px0 + 3.2 + k * 3, CURB + 0.25, CURB + 0.6, pz0 + 7.6, pz0 + 9.4, C('#f2f2f2'));
+      setLift(0);
+    };
+
     // ---- blocks ----
     for (let bx = 0; bx < N; bx++) {
       for (let bz = 0; bz < N; bz++) {
         const b = blockBounds(bx, bz);
         const dist = districtOf(bx, bz);
         const lx0 = b.x0 + SIDEWALK, lx1 = b.x1 - SIDEWALK, lz0 = b.z0 + SIDEWALK, lz1 = b.z1 - SIDEWALK;
-        // sidewalk ring (as slab with top)
-        walk.box(b.x0, b.x1, 0, CURB, b.z0, b.z0 + SIDEWALK, C('#bdb8ae'), null);
-        walk.box(b.x0, b.x1, 0, CURB, b.z1 - SIDEWALK, b.z1, C('#bdb8ae'), null);
-        walk.box(b.x0, b.x0 + SIDEWALK, 0, CURB, lz0, lz1, C('#bdb8ae'), null);
-        walk.box(b.x1 - SIDEWALK, b.x1, 0, CURB, lz0, lz1, C('#bdb8ae'), null);
-        // fix sidewalk UVs (tiled) - rewrite top faces handled by world-space mapping below
+        // sidewalk ring (follows the hills)
+        const sw = C(dist === 'hood' || dist === 'court' ? '#a49c90' : '#bdb8ae');
+        walk.terrainSlab(b.x0, b.x1, b.z0, b.z0 + SIDEWALK, CURB, sw);
+        walk.terrainSlab(b.x0, b.x1, b.z1 - SIDEWALK, b.z1, CURB, sw);
+        walk.terrainSlab(b.x0, b.x0 + SIDEWALK, lz0, lz1, CURB, sw);
+        walk.terrainSlab(b.x1 - SIDEWALK, b.x1, lz0, lz1, CURB, sw);
+        const base = baseAt(lx0, lx1, lz0, lz1);
 
         if (dist === 'park') {
-          grass.plane(lx0, lx1, lz0, lz1, CURB, C('#ffffff'), 8);
+          grass.terrainPlane(lx0, lx1, lz0, lz1, CURB, C('#ffffff'), 8);
+          setLift(base);
           walk.plane(lx0, lx1, (lz0 + lz1) / 2 - 1.5, (lz0 + lz1) / 2 + 1.5, CURB + 0.02, C('#d8cfc0'));
           walk.plane((lx0 + lx1) / 2 - 1.5, (lx0 + lx1) / 2 + 1.5, lz0, lz1, CURB + 0.02, C('#d8cfc0'));
-          // pond in one quadrant
           const qx = rnd() < 0.5 ? lx0 + 6 : (lx0 + lx1) / 2 + 6, qz = rnd() < 0.5 ? lz0 + 6 : (lz0 + lz1) / 2 + 6;
           water.plane(qx, qx + 14, qz, qz + 12, CURB + 0.03, C('#3a8fb0'));
-          // fountain at centre
           const cx = (lx0 + lx1) / 2, cz = (lz0 + lz1) / 2;
           plain.box(cx - 3, cx + 3, CURB, CURB + 0.7, cz - 3, cz + 3, C('#cfcac0'));
           water.plane(cx - 2.6, cx + 2.6, cz - 2.6, cz + 2.6, CURB + 0.72, C('#58c0e0'));
           plain.box(cx - 0.4, cx + 0.4, CURB, CURB + 2.5, cz - 0.4, cz + 0.4, C('#cfcac0'));
-          this.addCollider({ minX: cx - 3, maxX: cx + 3, minZ: cz - 3, maxZ: cz + 3, maxY: CURB + 0.9, type: 'prop' });
+          this.addCollider({ minX: cx - 3, maxX: cx + 3, minZ: cz - 3, maxZ: cz + 3, maxY: CURB + 0.9 + base, type: 'prop' });
+          setLift(0);
           for (let k = 0; k < 18; k++) {
             const tx = lx0 + 2 + rnd() * (lx1 - lx0 - 4), tz = lz0 + 2 + rnd() * (lz1 - lz0 - 4);
             if (Math.abs(tx - cx) < 3 || Math.abs(tz - cz) < 3) continue;
             if (tx > qx - 1 && tx < qx + 15 && tz > qz - 1 && tz < qz + 13) continue;
             this.trees.push({ x: tx, z: tz, s: 1 + rnd() * 0.8 });
           }
-          continue;
-        }
-        if (dist === 'parking') {
+        } else if (dist === 'parking') {
           walk.plane(lx0, lx1, lz0, lz1, CURB + 0.01, C('#7d7d80'));
           for (let row = 0; row < 3; row++) {
             const z = lz0 + 9 + row * 17;
@@ -505,79 +725,153 @@ export class World {
               if (rnd() < 0.55) this.parkedSpots.push({ x, z, h: row % 2 ? 0 : Math.PI });
             }
           }
-          continue;
-        }
-
-        // lot surface
-        if (dist === 'residential') grass.plane(lx0, lx1, lz0, lz1, CURB + 0.005, C('#ffffff'), 8);
-        else walk.plane(lx0, lx1, lz0, lz1, CURB + 0.005, C('#a8a49c'));
-
-        if (dist === 'residential') {
+        } else if (dist === 'rich') {
+          grass.terrainPlane(lx0, lx1, lz0, lz1, CURB + 0.005, C('#ffffff'), 8);
+          mansion(lx0, lx1, lz0, lz1);
+        } else if (dist === 'observatory') {
+          grass.terrainPlane(lx0, lx1, lz0, lz1, CURB + 0.005, C('#ffffff'), 8);
+          setLift(baseMax(lx0 + 6, lx1 - 6, lz0 + 6, lz1 - 6));
+          const cx = (lx0 + lx1) / 2, cz = (lz0 + lz1) / 2 - 4;
+          plain.box(lx0 + 6, lx1 - 6, -14, CURB + 0.3, lz0 + 6, lz1 - 6, C('#d9d2c4')); // terrace
+          plain.box(cx - 16, cx + 16, CURB + 0.3, 9, cz - 8, cz + 8, C('#f2eee6'));
+          for (let k = -14; k <= 14; k += 4) plain.box(cx + k - 0.5, cx + k + 0.5, CURB + 0.3, 9, cz + 8, cz + 8.6, C('#e6e0d4'));
+          addBuildingCollider(cx - 16, cx + 16, cz - 8, cz + 8, 9);
+          plain.box(cx - 5, cx + 5, 9, 14, cz - 5, cz + 5, C('#ece6da'));
+          addBuildingCollider(cx - 5, cx + 5, cz - 5, cz + 5, 14);
+          this.landmarks.push({ kind: 'dome', x: cx, y: 14 + plain.lift, z: cz, r: 6.4 });
+          this.landmarks.push({ kind: 'dome', x: cx - 13, y: 9 + plain.lift, z: cz, r: 3 });
+          this.landmarks.push({ kind: 'dome', x: cx + 13, y: 9 + plain.lift, z: cz, r: 3 });
+          for (let k = 0; k < 6; k++) this.palms.push({ x: lx0 + 4 + k * 10, z: lz1 - 4, s: 1.1 });
+          setLift(0);
+          this.observatory = { x: cx, z: b.z1 + 5 };
+        } else if (dist === 'hood' || dist === 'court') {
+          walk.terrainPlane(lx0, lx1, lz0, lz1, CURB + 0.005, C('#8d8478'));
           const mx = (lx0 + lx1) / 2, mz = (lz0 + lz1) / 2;
-          house(lx0, mx - 1, lz0, mz - 1);
-          house(mx + 1, lx1, lz0, mz - 1);
-          house(lx0, mx - 1, mz + 1, lz1);
-          house(mx + 1, lx1, mz + 1, lz1);
-        } else if (dist === 'downtown') {
-          const center = (bx === 5 || bx === 6) && (bz === 5);
-          if (center && bx === 5) {
-            // landmark: Solano Tower
-            const h = tower(lx0 + 4, lx1 - 4, lz0 + 4, lz1 - 4, 190, 'glass');
-            const cx = (lx0 + lx1) / 2, cz = (lz0 + lz1) / 2;
-            plain.box(cx - 0.6, cx + 0.6, h, h + 45, cz - 0.6, cz + 0.6, C('#d0d0d0'));
-            neon.box(cx - 1, cx + 1, h + 44, h + 46, cz - 1, cz + 1, C('#ff2040'));
-          } else if (rnd() < 0.35) {
-            tower(lx0 + 1, lx1 - 1, lz0 + 1, lz1 - 1, 70 + rnd() * 90, rnd() < 0.5 ? 'glass' : 'office');
+          if (dist === 'court') {
+            // basketball court + small park
+            plain.box(lx0 + 6, lx1 - 6, CURB, CURB + 0.03, lz0 + 10, lz1 - 10, C('#3c6e8f'));
+            plain.box(lx0 + 10, lx1 - 10, CURB + 0.03, CURB + 0.05, lz0 + 14, lz1 - 14, C('#b5543a'));
+            plain.box(mx - 0.1, mx + 0.1, CURB + 0.05, CURB + 0.06, lz0 + 14, lz1 - 14, C('#ffffff'));
+            for (const zz of [lz0 + 13, lz1 - 13]) {
+              const dir = zz < mz ? 1 : -1;
+              plain.box(mx - 0.12, mx + 0.12, CURB, 3.9, zz - 0.12, zz + 0.12, C('#222'));
+              plain.box(mx - 0.9, mx + 0.9, 3.0, 4.1, zz + dir * 0.6 - 0.04, zz + dir * 0.6 + 0.04, C('#f2f2f2'));
+              plain.box(mx - 0.25, mx + 0.25, 3.05, 3.1, zz + dir * 0.75, zz + dir * 1.2, C('#ff5a1a'));
+              this.addCollider({ minX: mx - 0.2, maxX: mx + 0.2, minZ: zz - 0.2, maxZ: zz + 0.2, maxY: 4, type: 'pole' });
+            }
+            chainFence(lx0 + 5, lx1 - 5, lz0 + 9, lz1 - 9);
+            for (let k = 0; k < 5; k++) this.trees.push({ x: lx0 + 2 + k * 12, z: lz0 + 3, s: 0.9 });
+            this.landmarks.push({ kind: 'mural', x: lx0 + 2, z: lz1 - 2 });
           } else {
+            const quads = [[lx0, mx - 1, lz0, mz - 1], [mx + 1, lx1, lz0, mz - 1], [lx0, mx - 1, mz + 1, lz1], [mx + 1, lx1, mz + 1, lz1]];
+            for (const [qx0, qx1, qz0, qz1] of quads) {
+              const r = rnd();
+              if (r < 0.5) walkup(qx0 + 1, qx1 - 1, qz0 + 1, qz1 - 1);
+              else if (r < 0.8) shack(qx0, qx1, qz0, qz1);
+              else {
+                // vacant lot: dirt, junk cars, a burning barrel
+                sand.plane(qx0 + 1, qx1 - 1, qz0 + 1, qz1 - 1, CURB + 0.02, C('#7a6a55'), 10);
+                junkCar(qx0 + 8, qz0 + 9, rnd() * 3);
+                if (rnd() < 0.6) junkCar(qx1 - 8, qz1 - 9, rnd() * 3);
+                chainFence(qx0 + 0.5, qx1 - 0.5, qz0 + 0.5, qz1 - 0.5);
+                this.landmarks.push({ kind: 'barrel', x: (qx0 + qx1) / 2, z: (qz0 + qz1) / 2 });
+              }
+            }
+          }
+          for (let s = b.x0 + 12; s < b.x1 - 6; s += 30) if (rnd() < 0.5) this.trees.push({ x: s, z: b.z1 - 1.1, s: 0.7, street: true });
+        } else if (dist === 'plaza') {
+          // Solano Plaza: open square in front of Solano Tower
+          walk.plane(lx0, lx1, lz0, lz1, CURB + 0.01, C('#d9cdb8'));
+          for (let i = 0; i < 6; i++) walk.plane(lx0 + i * 9.4, lx0 + i * 9.4 + 0.6, lz0, lz1, CURB + 0.015, C('#a99880'));
+          const cx = (lx0 + lx1) / 2, cz = (lz0 + lz1) / 2;
+          plain.box(cx - 9, cx + 9, CURB, CURB + 0.8, cz - 9, cz + 9, C('#cfc8bb'));
+          water.plane(cx - 8.4, cx + 8.4, cz - 8.4, cz + 8.4, CURB + 0.75, C('#4fc6e8'));
+          plain.box(cx - 1.2, cx + 1.2, CURB, CURB + 4.5, cz - 1.2, cz + 1.2, C('#bfb6a6'));
+          this.addCollider({ minX: cx - 9, maxX: cx + 9, minZ: cz - 9, maxZ: cz + 9, maxY: CURB + 1, type: 'prop' });
+          this.landmarks.push({ kind: 'statue', x: cx, y: CURB + 4.5, z: cz });
+          this.landmarks.push({ kind: 'jets', x: cx, y: CURB + 0.8, z: cz });
+          for (const [tx, tz] of [[lx0 + 4, lz0 + 4], [lx1 - 4, lz0 + 4], [lx0 + 4, lz1 - 4], [lx1 - 4, lz1 - 4], [cx, lz0 + 4], [cx, lz1 - 4], [lx0 + 4, cz], [lx1 - 4, cz]]) this.palms.push({ x: tx, z: tz, s: 1.15 });
+          for (const [px, pz, ph] of [[cx - 13, cz, Math.PI / 2], [cx + 13, cz, -Math.PI / 2], [cx, cz - 13, 0], [cx, cz + 13, Math.PI]]) this.props.bench.push({ x: px, z: pz, h: ph });
+        } else if (dist === 'arena') {
+          walk.plane(lx0, lx1, lz0, lz1, CURB + 0.005, C('#a8a49c'));
+          const cx = (lx0 + lx1) / 2, cz = (lz0 + lz1) / 2;
+          this.landmarks.push({ kind: 'arena', x: cx, z: cz, r: 25 });
+          this.addCollider({ minX: cx - 22, maxX: cx + 22, minZ: cz - 22, maxZ: cz + 22, maxY: 22, type: 'building' });
+          this.addCollider({ minX: cx - 25, maxX: cx + 25, minZ: cz - 12, maxZ: cz + 12, maxY: 22, type: 'building' });
+          this.addCollider({ minX: cx - 12, maxX: cx + 12, minZ: cz - 25, maxZ: cz + 25, maxY: 22, type: 'building' });
+        } else {
+          // lot surface
+          if (dist === 'residential') grass.terrainPlane(lx0, lx1, lz0, lz1, CURB + 0.005, C('#ffffff'), 8);
+          else walk.terrainPlane(lx0, lx1, lz0, lz1, CURB + 0.005, C('#a8a49c'));
+          setLift(base);
+          if (dist === 'residential') {
+            setLift(0);
             const mx = (lx0 + lx1) / 2, mz = (lz0 + lz1) / 2;
-            tower(lx0, mx - 2, lz0, mz - 2, 30 + rnd() * 100, rnd() < 0.5 ? 'glass' : 'neon');
-            tower(mx + 2, lx1, lz0, mz - 2, 30 + rnd() * 100, rnd() < 0.5 ? 'glass' : 'office');
-            tower(lx0, mx - 2, mz + 2, lz1, 30 + rnd() * 100, rnd() < 0.5 ? 'office' : 'neon');
-            tower(mx + 2, lx1, mz + 2, lz1, 30 + rnd() * 100, 'glass');
+            house(lx0, mx - 1, lz0, mz - 1);
+            house(mx + 1, lx1, lz0, mz - 1);
+            house(lx0, mx - 1, mz + 1, lz1);
+            house(mx + 1, lx1, mz + 1, lz1);
+          } else if (dist === 'downtown') {
+            if (bx === 5 && bz === 5) {
+              // landmark: Solano Tower
+              const h = tower(lx0 + 4, lx1 - 4, lz0 + 4, lz1 - 4, 190, 'glass');
+              const cx = (lx0 + lx1) / 2, cz = (lz0 + lz1) / 2;
+              plain.box(cx - 0.6, cx + 0.6, h, h + 45, cz - 0.6, cz + 0.6, C('#d0d0d0'));
+              neon.box(cx - 1, cx + 1, h + 44, h + 46, cz - 1, cz + 1, C('#ff2040'));
+            } else if (rnd() < 0.35) {
+              tower(lx0 + 1, lx1 - 1, lz0 + 1, lz1 - 1, 70 + rnd() * 90, rnd() < 0.5 ? 'glass' : 'office');
+            } else {
+              const mx = (lx0 + lx1) / 2, mz = (lz0 + lz1) / 2;
+              tower(lx0, mx - 2, lz0, mz - 2, 30 + rnd() * 100, rnd() < 0.5 ? 'glass' : 'neon');
+              tower(mx + 2, lx1, lz0, mz - 2, 30 + rnd() * 100, rnd() < 0.5 ? 'glass' : 'office');
+              tower(lx0, mx - 2, mz + 2, lz1, 30 + rnd() * 100, rnd() < 0.5 ? 'office' : 'neon');
+              tower(mx + 2, lx1, mz + 2, lz1, 30 + rnd() * 100, 'glass');
+            }
+          } else if (dist === 'midtown') {
+            const mx = (lx0 + lx1) / 2, mz = (lz0 + lz1) / 2;
+            if (rnd() < 0.5) {
+              tower(lx0, lx1, lz0, mz - 2, 12 + rnd() * 30, rnd() < 0.3 ? 'neon' : 'office');
+              tower(lx0, mx - 2, mz + 2, lz1, 10 + rnd() * 25, 'office');
+              tower(mx + 2, lx1, mz + 2, lz1, 10 + rnd() * 25, rnd() < 0.3 ? 'neon' : 'office');
+            } else {
+              tower(lx0, mx - 2, lz0, lz1, 14 + rnd() * 35, 'office');
+              tower(mx + 2, lx1, lz0, mz - 2, 10 + rnd() * 25, 'neon');
+              tower(mx + 2, lx1, mz + 2, lz1, 10 + rnd() * 30, 'office');
+            }
+          } else if (dist === 'beach') {
+            const mx = (lx0 + lx1) / 2;
+            const col = C(pick(pastel));
+            const h = 14 + rnd() * 28;
+            bld.box(lx0, mx + 6, 0, h, lz0 + 4, lz1 - 4, col, winFor(20, 24));
+            shopfront(lx0, mx + 6, lz0 + 4, lz1 - 4);
+            addBuildingCollider(lx0, mx + 6, lz0 + 4, lz1 - 4, h);
+            plain.box(lx0, mx + 6, h, h + 1, lz0 + 4, lz1 - 4, C('#fff'));
+            if (rnd() < 0.6) {
+              const nc = C(pick(neonCols));
+              neon.box(mx + 6, mx + 6.25, h - 6, h - 4, lz0 + 8, lz1 - 8, nc);
+            }
+            sand.plane(mx + 8, lx1, lz0, lz1, CURB + 0.01, C('#ffffff'), 10);
+            water.plane(mx + 10, mx + 20, lz0 + 10, lz0 + 22, CURB + 0.04, C('#3fd0e8'));
+            for (let k = 0; k < 6; k++) this.palms.push({ x: mx + 9 + rnd() * (lx1 - mx - 10), z: lz0 + 2 + rnd() * (lz1 - lz0 - 4), s: 0.9 + rnd() * 0.5 });
+          } else if (dist === 'industrial') {
+            const mz = (lz0 + lz1) / 2;
+            if (rnd() < 0.5) {
+              warehouse(lx0 + 2, lx1 - 2, lz0 + 2, mz + 6);
+              containers(lx0 + 2, lx1 - 2, mz + 10, lz1 - 1);
+            } else {
+              containers(lx0 + 1, lx1 - 1, lz0 + 1, mz - 8);
+              warehouse(lx0 + 4, lx1 - 4, mz - 4, lz1 - 3);
+            }
           }
-        } else if (dist === 'midtown') {
-          const mx = (lx0 + lx1) / 2, mz = (lz0 + lz1) / 2;
-          if (rnd() < 0.5) {
-            tower(lx0, lx1, lz0, mz - 2, 12 + rnd() * 30, rnd() < 0.3 ? 'neon' : 'office');
-            tower(lx0, mx - 2, mz + 2, lz1, 10 + rnd() * 25, 'office');
-            tower(mx + 2, lx1, mz + 2, lz1, 10 + rnd() * 25, rnd() < 0.3 ? 'neon' : 'office');
-          } else {
-            tower(lx0, mx - 2, lz0, lz1, 14 + rnd() * 35, 'office');
-            tower(mx + 2, lx1, lz0, mz - 2, 10 + rnd() * 25, 'neon');
-            tower(mx + 2, lx1, mz + 2, lz1, 10 + rnd() * 30, 'office');
-          }
-        } else if (dist === 'beach') {
-          const mx = (lx0 + lx1) / 2;
-          const col = C(pick(pastel));
-          const h = 14 + rnd() * 28;
-          bld.box(lx0, mx + 6, 0, h, lz0 + 4, lz1 - 4, col, winFor(20, 24));
-          shopfront(lx0, mx + 6, lz0 + 4, lz1 - 4);
-          addBuildingCollider(lx0, mx + 6, lz0 + 4, lz1 - 4, h);
-          plain.box(lx0, mx + 6, h, h + 1, lz0 + 4, lz1 - 4, C('#fff'));
-          if (rnd() < 0.6) {
-            const nc = C(pick(neonCols));
-            neon.box(mx + 6, mx + 6.25, h - 6, h - 4, lz0 + 8, lz1 - 8, nc);
-          }
-          sand.plane(mx + 8, lx1, lz0, lz1, CURB + 0.01, C('#ffffff'), 10);
-          water.plane(mx + 10, mx + 20, lz0 + 10, lz0 + 22, CURB + 0.04, C('#3fd0e8'));
-          for (let k = 0; k < 6; k++) this.palms.push({ x: mx + 9 + rnd() * (lx1 - mx - 10), z: lz0 + 2 + rnd() * (lz1 - lz0 - 4), s: 0.9 + rnd() * 0.5 });
-        } else if (dist === 'industrial') {
-          const mz = (lz0 + lz1) / 2;
-          if (rnd() < 0.5) {
-            warehouse(lx0 + 2, lx1 - 2, lz0 + 2, mz + 6);
-            containers(lx0 + 2, lx1 - 2, mz + 10, lz1 - 1);
-          } else {
-            containers(lx0 + 1, lx1 - 1, lz0 + 1, mz - 8);
-            warehouse(lx0 + 4, lx1 - 4, mz - 4, lz1 - 3);
-          }
+          setLift(0);
         }
 
         // street furniture
-        if (dist === 'downtown' || dist === 'midtown' || dist === 'beach') {
+        if (dist === 'downtown' || dist === 'midtown' || dist === 'beach' || dist === 'hood') {
           const inset = 1.0;
           for (const [side, s0] of [[0, 30], [1, 48], [2, 30], [3, 48]]) {
             const r = rnd();
-            const kind = r < 0.35 ? 'bench' : r < 0.65 ? 'bin' : r < 0.85 ? 'hydrant' : 'shelter';
+            const kind = dist === 'hood' ? (r < 0.5 ? 'bin' : 'hydrant') : r < 0.35 ? 'bench' : r < 0.65 ? 'bin' : r < 0.85 ? 'hydrant' : 'shelter';
             let x, z, h;
             if (side === 0) { x = b.x0 + s0; z = b.z0 + inset; h = Math.PI; }
             else if (side === 1) { x = b.x0 + s0; z = b.z1 - inset; h = 0; }
@@ -586,16 +880,17 @@ export class World {
             this.props[kind].push({ x, z, h });
           }
         }
-        // street trees on sidewalks for residential / midtown
+        // street trees / palms
         if (dist === 'residential' || dist === 'midtown') {
           for (let s = b.x0 + 8; s < b.x1 - 6; s += 16) {
             if (rnd() < 0.6) this.trees.push({ x: s, z: b.z0 + 1.1, s: 0.7 + rnd() * 0.3, street: true });
             if (rnd() < 0.6) this.trees.push({ x: s, z: b.z1 - 1.1, s: 0.7 + rnd() * 0.3, street: true });
           }
         }
-        if (dist === 'beach') {
-          for (let s = b.z0 + 8; s < b.z1 - 6; s += 14) {
-            this.palms.push({ x: b.x0 + 1.1, z: s, s: 0.8 + rnd() * 0.3, street: true });
+        if (dist === 'rich' || dist === 'beach' || dist === 'downtown') {
+          for (let s = b.z0 + 8; s < b.z1 - 6; s += dist === 'downtown' ? 24 : 14) {
+            this.palms.push({ x: b.x0 + 1.1, z: s, s: 0.85 + rnd() * 0.3, street: true });
+            if (dist === 'rich') this.palms.push({ x: b.x1 - 1.1, z: s + 5, s: 0.85 + rnd() * 0.3, street: true });
           }
         }
       }
@@ -663,12 +958,12 @@ export class World {
       this.stuntJumps.push({ x: ex, z: ez, dx, dz, done: false, label });
     };
     {
-      const p1 = blockBounds(2, 3); // park
-      addRamp((p1.x0 + p1.x1) / 2 - 20, p1.z0 + 10, 1, 0, 14, 6, 3.2, 'Park Hop');
+      const p1 = blockBounds(5, 0); // Northgate park
+      addRamp(p1.x0 + 8, p1.z1 - 12, 1, 0, 14, 6, 3.2, 'Park Hop');
       const p2 = blockBounds(7, 9);
       addRamp(p2.x0 + 12, (p2.z0 + p2.z1) / 2 + 12, 1, 0, 14, 6, 3.2, 'Fountain Flyer');
       addRamp(530, -300, 1, 0, 16, 7, 4, 'Ocean Launch');
-      addRamp(500, -120, 0, 1, 14, 6, 3, 'Beach Bump');
+      addRamp(548, -120, 0, 1, 14, 6, 3, 'Beach Bump');
       const p4 = blockBounds(9, 1);
       addRamp(p4.x0 + 10, p4.z1 - 14, 1, 0, 14, 6, 3.4, 'Rooftop Peek');
       const p5 = blockBounds(4, 6);
@@ -700,6 +995,25 @@ export class World {
       const l = this.locations[key];
       plain.box(l.x - 4, l.x + 4, CURB, CURB + 0.03, l.z - 1.5, l.z + 1.5, C('#c77dff'));
     }
+
+    // ---- elevated freeway ----
+    const fwy = new GeoBuilder();
+    this.buildFreeway(fwy, plain, neon);
+    // keep the coastal strip under/around the freeway clear of trees
+    this.trees = this.trees.filter((t) => Math.abs(fwyLateral(t.x, t.z)) > 10);
+    this.palms = this.palms.filter((t) => Math.abs(fwyLateral(t.x, t.z)) > 10);
+    // ---- Ferris wheel pier ----
+    const fp = { minX: 576, maxX: 700, minZ: -262, maxZ: -238 };
+    this.piers.push(fp);
+    wood.box(fp.minX, fp.maxX, -3, 0.4, fp.minZ, fp.maxZ, C('#ffffff'), null);
+    for (let x = fp.minX + 6; x < fp.maxX; x += 12) for (const zz of [fp.minZ, fp.maxZ]) plain.box(x - 0.4, x + 0.4, -3, 1.2, zz - 0.4, zz + 0.4, C('#5a4632'));
+    for (let x = fp.minX + 4; x < fp.maxX; x += 3) for (const zz of [fp.minZ + 0.2, fp.maxZ - 0.2]) plain.box(x - 0.06, x + 0.06, 0.4, 1.4, zz - 0.06, zz + 0.06, C('#e8e2d6'));
+    this.addCollider({ minX: fp.minX, maxX: fp.maxX, minZ: fp.minZ - 0.3, maxZ: fp.minZ + 0.3, maxY: 1.5, minY: 0, type: 'fence' });
+    this.addCollider({ minX: fp.minX, maxX: fp.maxX, minZ: fp.maxZ - 0.3, maxZ: fp.maxZ + 0.3, maxY: 1.5, minY: 0, type: 'fence' });
+    this.landmarks.push({ kind: 'ferris', x: 662, z: -250 });
+    this.addCollider({ minX: 657, maxX: 667, minZ: -262, maxZ: -238, maxY: 50, type: 'building' });
+    this.landmarks.push({ kind: 'lighthouse', x: 566, z: -498 });
+    this.addCollider({ minX: 562, maxX: 570, minZ: -502, maxZ: -494, maxY: 34, type: 'building' });
 
     // ---- hidden packages ----
     const pkgRnd = mulberry32(555);
@@ -774,6 +1088,18 @@ export class World {
     addMesh(ads, this.adMat, false, false);
     this.buildProps();
     this.buildMountains();
+    this.buildLandmarks();
+    // freeway deck
+    const fwyTex = makeFreewayTexture();
+    this.fwyMat = new THREE.MeshStandardMaterial({ map: fwyTex, roughness: 0.85 });
+    addMesh(fwy, this.fwyMat, true, true);
+    // Southside brick, villa glass, chain-link
+    const brickSet = makeBrickFacade();
+    this.buildingMats.push(facadeMat(brickSet));
+    addMesh(brick, this.buildingMats[this.buildingMats.length - 1], true, true);
+    addMesh(villa, glassMat, false, true);
+    const chain = makeChainLink();
+    addMesh(fence, new THREE.MeshStandardMaterial({ map: chain, alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.5, metalness: 0.6 }), false, true);
     addMesh(plain, plainMat, true, true);
     addMesh(walk, walkMat, false, true);
     addMesh(grass, grassMat, false, true);
@@ -792,6 +1118,16 @@ export class World {
     road.position.y = 0;
     road.receiveShadow = true;
     scene.add(road);
+    // roads that climb the hills (drawn on top of the flat road plane)
+    const hillRoad = new THREE.PlaneGeometry(440, 440, 110, 110);
+    hillRoad.rotateX(-Math.PI / 2);
+    hillRoad.translate(-280, 0, -280);
+    { const pa = hillRoad.attributes.position, uva = hillRoad.attributes.uv;
+      for (let i = 0; i < pa.count; i++) { const x = pa.getX(i), z = pa.getZ(i); pa.setY(i, terrainH(x, z) + 0.012); uva.setXY(i, (x + 520) / 1040, (520 - z) / 1040); }
+      hillRoad.computeVertexNormals(); }
+    const hr = new THREE.Mesh(hillRoad, this.roadMat);
+    hr.receiveShadow = true;
+    scene.add(hr);
 
     // sea
     this.seaNormal = makeWaterNormal();
@@ -822,12 +1158,12 @@ export class World {
     const leafCol = new THREE.Color();
     this.trees.forEach((t, i) => {
       q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), rnd() * 6.28);
-      sc.set(t.s, t.s, t.s); p.set(t.x, CURB, t.z);
+      sc.set(t.s, t.s, t.s); p.set(t.x, this.groundHeight(t.x, t.z), t.z);
       m4.compose(p, q, sc);
       trunks.setMatrixAt(i, m4); leaves.setMatrixAt(i, m4);
       leafCol.setHSL(0.25 + rnd() * 0.08, 0.45 + rnd() * 0.2, 0.28 + rnd() * 0.1);
       leaves.setColorAt(i, leafCol);
-      this.addCollider({ minX: t.x - 0.3 * t.s, maxX: t.x + 0.3 * t.s, minZ: t.z - 0.3 * t.s, maxZ: t.z + 0.3 * t.s, maxY: 5 * t.s, type: 'tree' });
+      this.addCollider({ minX: t.x - 0.3 * t.s, maxX: t.x + 0.3 * t.s, minZ: t.z - 0.3 * t.s, maxZ: t.z + 0.3 * t.s, maxY: 5 * t.s + terrainH(t.x, t.z), type: 'tree' });
     });
     trunks.castShadow = leaves.castShadow = true;
     scene.add(trunks, leaves);
@@ -839,10 +1175,10 @@ export class World {
     const pfr = new THREE.InstancedMesh(palm.crown, new THREE.MeshStandardMaterial({ map: palm.leafTex, alphaTest: 0.45, side: THREE.DoubleSide, roughness: 0.8 }), pN);
     this.palms.forEach((t, i) => {
       q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), rnd() * 6.28);
-      sc.set(t.s, t.s, t.s); p.set(t.x, CURB, t.z);
+      sc.set(t.s, t.s, t.s); p.set(t.x, this.groundHeight(t.x, t.z), t.z);
       m4.compose(p, q, sc);
       ptr.setMatrixAt(i, m4); pfr.setMatrixAt(i, m4);
-      this.addCollider({ minX: t.x - 0.3, maxX: t.x + 0.3, minZ: t.z - 0.3, maxZ: t.z + 0.3, maxY: 7, type: 'tree' });
+      this.addCollider({ minX: t.x - 0.3, maxX: t.x + 0.3, minZ: t.z - 0.3, maxZ: t.z + 0.3, maxY: 7 + terrainH(t.x, t.z), type: 'tree' });
     });
     ptr.castShadow = pfr.castShadow = true;
     scene.add(ptr, pfr);
@@ -863,14 +1199,14 @@ export class World {
     this.lightPools = new THREE.InstancedMesh(poolGeo, this.lightPoolMat, lN);
     this.lamps.forEach((l, i) => {
       q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), l.dir);
-      sc.set(1, 1, 1); p.set(l.x, CURB, l.z);
+      sc.set(1, 1, 1); p.set(l.x, this.groundHeight(l.x, l.z), l.z);
       m4.compose(p, q, sc);
       this.lampPoles.setMatrixAt(i, m4); this.lampHeads.setMatrixAt(i, m4);
       const gx = l.x + Math.sin(l.dir) * 2.2, gz = l.z + Math.cos(l.dir) * 2.2;
-      m4.makeTranslation(gx, 0.05, gz);
+      m4.makeTranslation(gx, terrainH(gx, gz) + 0.05, gz);
       this.lightPools.setMatrixAt(i, m4);
       l.index = i;
-      l.collider = this.addCollider({ minX: l.x - 0.15, maxX: l.x + 0.15, minZ: l.z - 0.15, maxZ: l.z + 0.15, maxY: 6.5, type: 'lamp', lamp: l });
+      l.collider = this.addCollider({ minX: l.x - 0.15, maxX: l.x + 0.15, minZ: l.z - 0.15, maxZ: l.z + 0.15, maxY: 6.5 + terrainH(l.x, l.z), type: 'lamp', lamp: l });
     });
     this.lampPoles.castShadow = true;
     this.lightPools.renderOrder = 2;
@@ -889,11 +1225,191 @@ export class World {
     const axis = new THREE.Vector3(dirZ, 0, -dirX).normalize();
     q.setFromAxisAngle(axis, Math.PI / 2 - 0.15);
     q.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), l.dir));
-    m4.compose(new THREE.Vector3(l.x, CURB, l.z), q, new THREE.Vector3(1, 1, 1));
+    m4.compose(new THREE.Vector3(l.x, this.groundHeight(l.x, l.z), l.z), q, new THREE.Vector3(1, 1, 1));
     this.lampPoles.setMatrixAt(l.index, m4); this.lampPoles.instanceMatrix.needsUpdate = true;
     this.lampHeads.setMatrixAt(l.index, m4); this.lampHeads.instanceMatrix.needsUpdate = true;
     m4.makeScale(0, 0, 0);
     this.lightPools.setMatrixAt(l.index, m4); this.lightPools.instanceMatrix.needsUpdate = true;
+  }
+
+  // Ring freeway: deck ribbon, embankment / pillars, barriers, lamps, colliders.
+  buildFreeway(top, concrete, glow) {
+    const { D, R, half } = FWY;
+    const k = D - R;
+    const pts = [];
+    const straight = (ax, az, bx, bz) => { const L = Math.hypot(bx - ax, bz - az), n = Math.ceil(L / 3); for (let i = 0; i < n; i++) pts.push([ax + ((bx - ax) * i) / n, az + ((bz - az) * i) / n]); };
+    const arc = (cx, cz, a0, a1) => { const n = Math.ceil((Math.abs(a1 - a0) * R) / 3); for (let i = 0; i < n; i++) { const a = a0 + ((a1 - a0) * i) / n; pts.push([cx + Math.cos(a) * R, cz + Math.sin(a) * R]); } };
+    straight(-k, -D, k, -D); arc(k, -k, -Math.PI / 2, 0);
+    straight(D, -k, D, k); arc(k, k, 0, Math.PI / 2);
+    straight(k, D, -k, D); arc(-k, k, Math.PI / 2, Math.PI);
+    straight(-D, k, -D, -k); arc(-k, -k, Math.PI, Math.PI * 1.5);
+    const n = pts.length;
+    const conc = C('#b9b4aa'), dark = C('#8f8a82'), barrier = C('#d6d1c6');
+    let s = 0;
+    const smp = pts.map(([x, z], i) => {
+      const [nx2, nz2] = pts[(i + 1) % n], [px2, pz2] = pts[(i - 1 + n) % n];
+      let tx = nx2 - px2, tz = nz2 - pz2; const tl = Math.hypot(tx, tz); tx /= tl; tz /= tl;
+      let ox = tz, oz = -tx; if (ox * x + oz * z < 0) { ox = -ox; oz = -oz; }
+      return { x, z, y: fwyDeckY(x, z), ox, oz };
+    });
+    const top0 = top.count;
+    for (let i = 0; i <= n; i++) {
+      const p = smp[i % n];
+      if (i > 0) { const q = smp[i - 1]; s += Math.hypot(p.x - q.x, p.z - q.z); }
+      for (const side of [-1, 1]) {
+        top.pos.push(p.x + p.ox * half * side, p.y, p.z + p.oz * half * side);
+        top.nor.push(0, 1, 0); top.col.push(1, 1, 1); top.uv.push(side < 0 ? 0 : 1, s / 36);
+      }
+      if (i > 0) { const b = top0 + (i - 1) * 2; top.idx.push(b, b + 2, b + 1, b + 1, b + 2, b + 3); }
+    }
+    for (let i = 0; i < n; i++) {
+      const a = smp[i], b = smp[(i + 1) % n];
+      for (const side of [-1, 1]) {
+        const ax = a.x + a.ox * half * side, az = a.z + a.oz * half * side, bx = b.x + b.ox * half * side, bz = b.z + b.oz * half * side;
+        // side wall: down to the deck underside, or all the way to the ground where it is low (embankment)
+        const lowA = a.y < 4.5, lowB = b.y < 4.5;
+        const ya2 = lowA ? -0.5 : a.y - 1.3, yb2 = lowB ? -0.5 : b.y - 1.3;
+        const v = side > 0 ? [[ax, ya2, az], [bx, yb2, bz], [bx, b.y, bz], [ax, a.y, az]] : [[bx, yb2, bz], [ax, ya2, az], [ax, a.y, az], [bx, b.y, bz]];
+        const base = concrete.count;
+        for (const q of v) { concrete.pos.push(q[0], q[1], q[2]); concrete.nor.push(a.ox * side, 0, a.oz * side); concrete.col.push(conc.r, conc.g, conc.b); concrete.uv.push(0.01, 0.01); }
+        concrete.idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+        // barrier on top (inner one opens up where the freeway meets the ground)
+        if (side < 0 && a.y < 1.2 && b.y < 1.2) continue;
+        const bi = half - 0.45;
+        const cax = a.x + a.ox * bi * side, caz = a.z + a.oz * bi * side, cbx = b.x + b.ox * bi * side, cbz = b.z + b.oz * bi * side;
+        const bb = concrete.count;
+        for (const q of [[cax, a.y, caz], [cbx, b.y, cbz], [cbx, b.y + 1.05, cbz], [cax, a.y + 1.05, caz]]) { concrete.pos.push(q[0], q[1], q[2]); concrete.nor.push(-a.ox * side, 0, -a.oz * side); concrete.col.push(barrier.r, barrier.g, barrier.b); concrete.uv.push(0.01, 0.01); }
+        if (side > 0) concrete.idx.push(bb, bb + 2, bb + 1, bb, bb + 3, bb + 2); else concrete.idx.push(bb, bb + 1, bb + 2, bb, bb + 2, bb + 3);
+        // barrier top cap
+        const tb = concrete.count;
+        for (const q of [[cax, a.y + 1.05, caz], [cbx, b.y + 1.05, cbz], [b.x + b.ox * half * side, b.y + 1.05, b.z + b.oz * half * side], [a.x + a.ox * half * side, a.y + 1.05, a.z + a.oz * half * side]]) { concrete.pos.push(q[0], q[1], q[2]); concrete.nor.push(0, 1, 0); concrete.col.push(barrier.r, barrier.g, barrier.b); concrete.uv.push(0.01, 0.01); }
+        concrete.idx.push(tb, tb + 2, tb + 1, tb, tb + 3, tb + 2, tb, tb + 1, tb + 2, tb, tb + 2, tb + 3);
+        const mx0 = Math.min(cax, cbx, ax, bx), mx1 = Math.max(cax, cbx, ax, bx), mz0 = Math.min(caz, cbz, az, bz), mz1 = Math.max(caz, cbz, az, bz);
+        this.addCollider({ minX: mx0 - 0.05, maxX: mx1 + 0.05, minZ: mz0 - 0.05, maxZ: mz1 + 0.05, minY: Math.min(a.y, b.y) - 0.4, maxY: Math.max(a.y, b.y) + 1.05, type: 'barrier' });
+      }
+      // underside
+      if (a.y > 4.5 && b.y > 4.5) {
+        const ub = concrete.count;
+        for (const q of [[a.x - a.ox * half, a.y - 1.3, a.z - a.oz * half], [a.x + a.ox * half, a.y - 1.3, a.z + a.oz * half], [b.x + b.ox * half, b.y - 1.3, b.z + b.oz * half], [b.x - b.ox * half, b.y - 1.3, b.z - b.oz * half]]) { concrete.pos.push(q[0], q[1], q[2]); concrete.nor.push(0, -1, 0); concrete.col.push(dark.r, dark.g, dark.b); concrete.uv.push(0.01, 0.01); }
+        concrete.idx.push(ub, ub + 1, ub + 2, ub, ub + 2, ub + 3, ub, ub + 2, ub + 1, ub, ub + 3, ub + 2);
+      }
+      // pillars and lamps
+      if (i % 10 === 0 && a.y > 4.5) {
+        concrete.box(a.x - 1, a.x + 1, -0.5, a.y - 1.2, a.z - 1, a.z + 1, dark);
+        this.addCollider({ minX: a.x - 1, maxX: a.x + 1, minZ: a.z - 1, maxZ: a.z + 1, minY: -1, maxY: a.y - 1.3, type: 'building' });
+      }
+      if (i % 14 === 7) {
+        const lx = a.x + a.ox * (half - 0.2), lz = a.z + a.oz * (half - 0.2);
+        concrete.box(lx - 0.1, lx + 0.1, a.y + 1, a.y + 8, lz - 0.1, lz + 0.1, C('#4a4f55'));
+        const hx = a.x + a.ox * (half - 2), hz = a.z + a.oz * (half - 2);
+        concrete.box(Math.min(lx, hx) - 0.08, Math.max(lx, hx) + 0.08, a.y + 7.9, a.y + 8.05, Math.min(lz, hz) - 0.08, Math.max(lz, hz) + 0.08, C('#4a4f55'));
+        glow.box(hx - 0.35, hx + 0.35, a.y + 7.75, a.y + 7.9, hz - 0.35, hz + 0.35, C('#ffe6b8'));
+      }
+    }
+    this.fwyPath = smp;
+  }
+
+  // Landmarks and one-off set pieces that need their own meshes / animation.
+  buildLandmarks() {
+    const scene = this.scene;
+    const std = (color, rough = 0.6, metal = 0, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal, ...extra });
+    const add = (geo, mat, x, y, z, shadow = true) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = shadow; m.receiveShadow = true; scene.add(m); return m; };
+    this.animated = [];
+    const domeMat = std('#dfe3e8', 0.25, 0.85);
+    const goldMat = std('#d9a93a', 0.25, 1);
+    for (const l of this.landmarks) {
+      if (l.kind === 'dome') {
+        add(new THREE.SphereGeometry(l.r, 28, 14, 0, Math.PI * 2, 0, Math.PI / 2), domeMat, l.x, l.y, l.z);
+        if (l.r > 5) add(new THREE.BoxGeometry(1.4, l.r * 0.95, l.r * 2.05), std('#22262b', 0.5, 0.3), l.x, l.y + l.r * 0.45, l.z);
+      } else if (l.kind === 'tank') {
+        add(new THREE.CylinderGeometry(1.4, 1.4, 2.6, 14), std('#7a5a3c', 0.9), l.x, l.y + 1.3, l.z);
+        add(new THREE.ConeGeometry(1.55, 1.0, 14), std('#4a4038', 0.8), l.x, l.y + 3.1, l.z);
+      } else if (l.kind === 'statue') {
+        const g = new THREE.TorusKnotGeometry(1.3, 0.38, 80, 10, 2, 3);
+        const m = add(g, goldMat, l.x, l.y + 2.2, l.z);
+        this.animated.push({ kind: 'spin', obj: m, speed: 0.25 });
+      } else if (l.kind === 'jets') {
+        const jetMat = new THREE.MeshStandardMaterial({ color: '#dff6ff', transparent: true, opacity: 0.55, roughness: 0.1 });
+        for (let k = 0; k < 8; k++) {
+          const a = (k / 8) * Math.PI * 2;
+          const m = add(new THREE.CylinderGeometry(0.05, 0.12, 1, 6).translate(0, 0.5, 0), jetMat, l.x + Math.cos(a) * 5.5, l.y, l.z + Math.sin(a) * 5.5, false);
+          this.animated.push({ kind: 'jet', obj: m, phase: k * 0.7 });
+        }
+      } else if (l.kind === 'arena') {
+        const body = add(new THREE.CylinderGeometry(l.r, l.r + 1.5, 18, 48, 1, true), std('#c9ccd2', 0.4, 0.5, { side: THREE.DoubleSide }), l.x, 9.15, l.z);
+        body.receiveShadow = true;
+        add(new THREE.SphereGeometry(l.r + 1, 48, 10, 0, Math.PI * 2, 0, Math.PI * 0.32), std('#e8ecf0', 0.35, 0.4), l.x, 18.15 - (l.r + 1) * Math.cos(Math.PI * 0.32) + 0.5, l.z);
+        const led = new THREE.Mesh(new THREE.CylinderGeometry(l.r + 0.08, l.r + 0.08, 3, 48, 1, true), this.arenaLedMat = new THREE.MeshBasicMaterial({ color: '#2ad4ff' }));
+        led.position.set(l.x, 13, l.z); scene.add(led);
+        for (let k = 0; k < 4; k++) {
+          const a = (k / 4) * Math.PI * 2 + Math.PI / 4;
+          add(new THREE.BoxGeometry(8, 5, 4), std('#3a3f45', 0.4, 0.6), l.x + Math.cos(a) * (l.r + 1), 2.6, l.z + Math.sin(a) * (l.r + 1)).rotation.y = -a;
+        }
+      } else if (l.kind === 'mural') {
+        const c = document.createElement('canvas'); c.width = 512; c.height = 256;
+        const g = c.getContext('2d');
+        const gr = g.createLinearGradient(0, 0, 0, 256); gr.addColorStop(0, '#ff6a3d'); gr.addColorStop(0.55, '#ffc46b'); gr.addColorStop(1, '#6a2c70');
+        g.fillStyle = gr; g.fillRect(0, 0, 512, 256);
+        g.fillStyle = '#ffe9a8'; g.beginPath(); g.arc(256, 150, 60, 0, Math.PI * 2); g.fill();
+        g.fillStyle = '#2a1030';
+        for (const px of [80, 420, 460]) { g.fillRect(px, 90, 8, 170); for (let f = 0; f < 6; f++) { g.beginPath(); g.ellipse(px + 4, 90, 50, 10, f * 0.5, 0, Math.PI * 2); g.fill(); } }
+        g.fillRect(0, 200, 512, 56);
+        g.font = 'italic 900 64px sans-serif'; g.textAlign = 'center'; g.lineWidth = 8; g.strokeStyle = '#2a1030'; g.fillStyle = '#ffffff';
+        g.strokeText('SOUTHSIDE', 256, 240); g.fillText('SOUTHSIDE', 256, 240);
+        const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+        add(new THREE.BoxGeometry(0.5, 7, 16), std('#9a5040', 0.9), l.x, CURB + 3.5, l.z - 8);
+        const m = add(new THREE.PlaneGeometry(16, 7), std('#ffffff', 0.8, 0, { map: t }), l.x + 0.26, CURB + 3.5, l.z - 8, false);
+        m.rotation.y = Math.PI / 2;
+        this.addCollider({ minX: l.x - 0.25, maxX: l.x + 0.25, minZ: l.z - 16, maxZ: l.z, maxY: 7.2, type: 'building' });
+      } else if (l.kind === 'barrel') {
+        add(new THREE.CylinderGeometry(0.4, 0.4, 1.0, 12), std('#5a4a3a', 0.7, 0.5), l.x, CURB + 0.5, l.z);
+        this.addCollider({ minX: l.x - 0.4, maxX: l.x + 0.4, minZ: l.z - 0.4, maxZ: l.z + 0.4, maxY: 1.2, type: 'pole' });
+        (this.fires = this.fires || []).push({ x: l.x, y: CURB + 1.05, z: l.z });
+      } else if (l.kind === 'ferris') {
+        const grp = new THREE.Group(); grp.position.set(l.x, 27, l.z); scene.add(grp);
+        const frame = std('#f4f4f4', 0.35, 0.6);
+        const legGeo = new THREE.CylinderGeometry(0.45, 0.6, 28, 8);
+        for (const [dz, dx] of [[-9, -2], [9, -2], [-9, 2], [9, 2]]) { const m = add(legGeo, frame, l.x + dx, 13.8, l.z + dz); m.rotation.x = (dz > 0 ? 1 : -1) * 0.32; }
+        add(new THREE.CylinderGeometry(0.8, 0.8, 6, 12).rotateZ(Math.PI / 2), frame, l.x, 27, l.z);
+        const wheel = new THREE.Group(); grp.add(wheel);
+        const Rw = 22;
+        for (const dx of [-1.4, 1.4]) { const rim = new THREE.Mesh(new THREE.TorusGeometry(Rw, 0.32, 6, 72).rotateY(Math.PI / 2), frame); rim.position.x = dx; wheel.add(rim); }
+        const NG = 18;
+        const bulbMat = this.ferrisBulbMat = new THREE.MeshBasicMaterial({ color: '#ffffff' });
+        const bulbs = new THREE.InstancedMesh(new THREE.SphereGeometry(0.28, 6, 4), bulbMat, NG * 4);
+        const m4 = new THREE.Matrix4(); let bi = 0;
+        for (let k = 0; k < NG; k++) {
+          const a = (k / NG) * Math.PI * 2;
+          const sp = new THREE.Mesh(new THREE.BoxGeometry(0.2, Rw, 0.2), frame);
+          sp.position.set(0, Math.cos(a) * Rw / 2, Math.sin(a) * Rw / 2); sp.rotation.x = -a; wheel.add(sp);
+          for (const f of [0.55, 0.78, 1.0]) for (const dx of f === 1.0 ? [-1.4, 1.4] : [0]) { if (bi >= NG * 4) break; m4.makeTranslation(dx, Math.cos(a) * Rw * f, Math.sin(a) * Rw * f); bulbs.setMatrixAt(bi++, m4); }
+          const gondola = new THREE.Group();
+          gondola.position.set(0, Math.cos(a) * Rw, Math.sin(a) * Rw);
+          const cab = new THREE.Mesh(new THREE.CylinderGeometry(1.3, 1.1, 2.0, 8), std(['#ff4d6d', '#ffd23d', '#3dd6ff', '#7dff5a'][k % 4], 0.4, 0.2));
+          cab.position.y = -1.8; cab.castShadow = true;
+          const roof = new THREE.Mesh(new THREE.ConeGeometry(1.4, 0.6, 8), frame); roof.position.y = -0.5;
+          gondola.add(cab, roof);
+          wheel.add(gondola);
+          this.animated.push({ kind: 'gondola', obj: gondola, wheel });
+        }
+        bulbs.count = bi; wheel.add(bulbs);
+        this.animated.push({ kind: 'wheel', obj: wheel, speed: 0.06 });
+      } else if (l.kind === 'lighthouse') {
+        const H = 30;
+        const geo = new THREE.CylinderGeometry(2.0, 3.0, H, 16, 10);
+        const cols = []; const p = geo.attributes.position;
+        for (let i = 0; i < p.count; i++) { const band = Math.floor(((p.getY(i) + H / 2) / H) * 5 + 0.001); const red = band % 2 === 1; cols.push(red ? 0.75 : 0.95, red ? 0.12 : 0.95, red ? 0.1 : 0.95); }
+        geo.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
+        add(geo, std('#ffffff', 0.6, 0, { vertexColors: true }), l.x, CURB + H / 2, l.z);
+        add(new THREE.CylinderGeometry(2.8, 2.8, 0.4, 16), std('#2a2c30', 0.5, 0.6), l.x, CURB + H + 0.2, l.z);
+        this.lighthouseLamp = add(new THREE.CylinderGeometry(1.5, 1.5, 2.2, 12), new THREE.MeshBasicMaterial({ color: '#fff4c8' }), l.x, CURB + H + 1.5, l.z, false);
+        add(new THREE.ConeGeometry(1.9, 1.6, 12), std('#b01818', 0.5, 0.3), l.x, CURB + H + 3.4, l.z);
+        const beam = new THREE.Mesh(new THREE.ConeGeometry(5, 90, 16, 1, true).translate(0, -45, 0).rotateZ(Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#fff6d0', transparent: true, opacity: 0.12, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
+        beam.position.set(l.x, CURB + H + 1.5, l.z);
+        scene.add(beam);
+        this.lighthouseBeam = beam;
+      }
+    }
   }
 
   buildProps() {
@@ -913,12 +1429,12 @@ export class World {
       if (!list.length) continue;
       for (const part of defs[kind]) {
         const im = new THREE.InstancedMesh(part.geo, part.mat, list.length);
-        list.forEach((p, i) => { q.setFromAxisAngle(up, p.h); pos.set(p.x, CURB, p.z); m4.compose(pos, q, one); im.setMatrixAt(i, m4); });
+        list.forEach((p, i) => { q.setFromAxisAngle(up, p.h); pos.set(p.x, this.groundHeight(p.x, p.z), p.z); m4.compose(pos, q, one); im.setMatrixAt(i, m4); });
         im.castShadow = true;
         if (kind === 'shelter' && part === defs.shelter[1]) { part.mat.transparent = true; part.mat.opacity = 0.45; im.castShadow = false; }
         scene.add(im);
       }
-      if (radius[kind]) for (const p of list) this.addCollider({ minX: p.x - radius[kind], maxX: p.x + radius[kind], minZ: p.z - radius[kind], maxZ: p.z + radius[kind], maxY: 1.1, type: 'pole' });
+      if (radius[kind]) for (const p of list) this.addCollider({ minX: p.x - radius[kind], maxX: p.x + radius[kind], minZ: p.z - radius[kind], maxZ: p.z + radius[kind], maxY: 1.1 + terrainH(p.x, p.z), type: 'pole' });
     }
   }
 
@@ -958,11 +1474,25 @@ export class World {
     this.roadMat.color.setScalar(1 - rain * 0.35);
     this.walkMat.roughness = 0.92 - rain * 0.5;
     this.adMat.emissiveIntensity = 0.12 + f * 0.9;
+    this.fwyMat.roughness = 0.85 - rain * 0.55;
+    this.night = f;
+    if (this.ferrisBulbMat) { const b = 0.4 + f * 2.6; this.ferrisBulbMat.color.setRGB(b, b * 0.85, b * 0.6); }
+    if (this.arenaLedMat) this.arenaLedMat.color.setRGB(0.3 + f * 0.6, 0.9 + f * 1.4, 1.2 + f * 1.8);
+    if (this.lighthouseBeam) this.lighthouseBeam.visible = f > 0.3;
+    if (this.lighthouseLamp) this.lighthouseLamp.material.color.setScalar(0.9 + f * 2.5);
   }
 
   update(dt) {
     this.seaNormal.offset.x += dt * 0.004;
     this.seaNormal.offset.y += dt * 0.0025;
+    this.t = (this.t || 0) + dt;
+    for (const a of this.animated || []) {
+      if (a.kind === 'wheel') a.obj.rotation.x += a.speed * dt;
+      else if (a.kind === 'gondola') a.obj.rotation.x = -a.wheel.rotation.x; // keep cabins upright
+      else if (a.kind === 'spin') a.obj.rotation.y += a.speed * dt;
+      else if (a.kind === 'jet') a.obj.scale.y = 3 + Math.sin(this.t * 2 + a.phase) * 1.2;
+    }
+    if (this.lighthouseBeam && this.lighthouseBeam.visible) this.lighthouseBeam.rotation.y += dt * 0.8;
   }
 
   // Top-down map image for minimap / full map. 1px = 1m scaled.
@@ -988,7 +1518,7 @@ export class World {
     for (let bx = 0; bx < N; bx++) for (let bz = 0; bz < N; bz++) {
       const b = blockBounds(bx, bz);
       const d = districtOf(bx, bz);
-      g.fillStyle = { park: '#4f7a3c', parking: '#5c5c60', residential: '#5a6b4c', downtown: '#4a4f5a', midtown: '#555a60', beach: '#8a8060', industrial: '#5b5249' }[d];
+      g.fillStyle = { park: '#4f7a3c', parking: '#5c5c60', residential: '#5a6b4c', downtown: '#4a4f5a', midtown: '#555a60', beach: '#8a8060', industrial: '#5b5249', rich: '#4f6e48', hood: '#6a5448', observatory: '#7a8a70', plaza: '#8a7d68', arena: '#5a6a7a', court: '#5a5a70' }[d];
       g.fillRect(X(b.x0), Z(b.z0), (b.x1 - b.x0) * k, (b.z1 - b.z0) * k);
     }
     g.fillStyle = '#2f343c';
@@ -996,6 +1526,21 @@ export class World {
       if (c2.type !== 'building' && c2.type !== 'container') continue;
       g.fillRect(X(c2.minX), Z(c2.minZ), Math.max(1, (c2.maxX - c2.minX) * k), Math.max(1, (c2.maxZ - c2.minZ) * k));
     }
+    // hill shading
+    for (let z = -500; z < -60; z += 6) for (let x = -500; x < -60; x += 6) {
+      const h = terrainH(x, z);
+      if (h > 1) { g.fillStyle = `rgba(255,240,200,${Math.min(0.28, h / 160)})`; g.fillRect(X(x), Z(z), 6 * k + 1, 6 * k + 1); }
+    }
+    // freeway ring
+    if (this.fwyPath) {
+      g.strokeStyle = '#2b2b2b'; g.lineWidth = 16 * k; g.beginPath();
+      this.fwyPath.forEach((p, i) => (i ? g.lineTo(X(p.x), Z(p.z)) : g.moveTo(X(p.x), Z(p.z)))); g.closePath(); g.stroke();
+      g.strokeStyle = '#c9c4b8'; g.lineWidth = 12 * k; g.stroke();
+      g.strokeStyle = '#e8c547'; g.lineWidth = 1; g.stroke();
+    }
+    // landmarks
+    g.fillStyle = '#e8e8e8';
+    for (const l of this.landmarks) if (l.kind === 'arena') { g.beginPath(); g.arc(X(l.x), Z(l.z), l.r * k, 0, Math.PI * 2); g.fill(); }
     this.mapCanvas = c;
     this.mapExt = ext;
   }

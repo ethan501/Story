@@ -93,7 +93,7 @@ export class Projectiles {
       } else {
         p.vy -= 18 * dt;
         let nx = p.x + p.vx * dt, ny = p.y + p.vy * dt, nz = p.z + p.vz * dt;
-        const gh = world.groundHeight(nx, nz);
+        const gh = world.groundHeight(nx, nz, ny);
         if (ny < gh + 0.12) { ny = gh + 0.12; p.vy = Math.abs(p.vy) * 0.35; p.vx *= 0.6; p.vz *= 0.6; }
         for (const c of world.query(nx, nz, 0.3)) {
           if (nx > c.minX && nx < c.maxX && nz > c.minZ && nz < c.maxZ && ny < c.maxY) {

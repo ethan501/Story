@@ -8,6 +8,7 @@ import { WEAPONS } from './weapons.js';
 const COP_LOOK = () => ({ skin: randomLook().skin, hair: '#222', shirt: '#1d3b6e', pants: '#14213d', shoes: '#111', cap: '#14213d', sleeves: '#1d3b6e' });
 const SWAT_LOOK = () => ({ skin: randomLook().skin, hair: '#222', shirt: '#2b2b2b', pants: '#1f1f1f', shoes: '#111', cap: '#111', vest: '#3a3a3a', sleeves: '#2b2b2b' });
 const GANG_LOOK = () => ({ ...randomLook(), shirt: pick(['#b3122e', '#8e0e22', '#d11a3a']), cap: chance(0.5) ? '#b3122e' : null, pants: '#1f1f1f' });
+const HOOD_LOOK = () => ({ ...randomLook(), shirt: pick(['#e0821f', '#f2f2f2', '#c8711a']), cap: chance(0.6) ? '#e0821f' : null, pants: pick(['#2b3a55', '#1f1f1f', '#5a5a5a']), longHair: false, skirt: null });
 
 let nid = 1;
 
@@ -185,7 +186,7 @@ export class NPC {
     this.x += this.vx * dt; this.z += this.vz * dt;
     const cand = world.query(this.x, this.z, 1);
     for (const c of cand) {
-      if (c.maxY < this.y + 0.5) continue;
+      if (c.maxY < this.y + 0.5 || c.minY > this.y + 1.7) continue;
       const res = circleVsAABB(this.x, this.z, this.radius, c);
       if (res) { this.x += res.nx * res.pen; this.z += res.nz * res.pen; this.blocked = true; }
     }
@@ -203,7 +204,7 @@ export class NPC {
       this.knocked -= dt;
       this.vy -= 20 * dt;
       this.x += this.vx * dt; this.z += this.vz * dt; this.y += this.vy * dt;
-      const gh = world.groundHeight(this.x, this.z);
+      const gh = world.groundHeight(this.x, this.z, this.y);
       if (this.y <= gh) { this.y = gh; this.vy = 0; this.vx *= 0.6; this.vz *= 0.6; }
       for (const c of world.query(this.x, this.z, 1)) {
         const res = circleVsAABB(this.x, this.z, this.radius, c);
@@ -217,7 +218,7 @@ export class NPC {
     if (this.dead) {
       this.deadT += dt;
       animateHuman(this.m, dt, 0, { dead: true });
-      this.y = world.groundHeight(this.x, this.z);
+      this.y = world.groundHeight(this.x, this.z, this.y);
       this.syncModel();
       return;
     }
@@ -257,6 +258,11 @@ export class NPC {
         const dx = this.goal.x - this.x, dz = this.goal.z - this.z;
         if (Math.hypot(dx, dz) < 1.2) this.nextCorner();
         mx = dx; mz = dz; sp = this.walkSpeed;
+        // turf gangs don't like guns pointed at them
+        if (this.kind === 'gang' && !this.hostile && pd < 16 && player.aiming && !player.vehicle) {
+          this.hostile = true; this.state = 'attack'; this.target = player;
+          if (chance(0.5)) this.game.hud.subtitle(pick(["You lost, homie?", 'Wrong block, fool!', "Point that somewhere else!"]), 2.2, 'Southside');
+        }
         if (this.kind === 'gang' && this.guard) {
           // guards loiter near home
           const hx = this.home.x - this.x, hz = this.home.z - this.z;
@@ -333,7 +339,7 @@ export class NPC {
       this.x += res.nx * res.pen; this.z += res.nz * res.pen;
     }
     // water: civilians drown slowly
-    const gh = world.groundHeight(this.x, this.z);
+    const gh = world.groundHeight(this.x, this.z, this.y);
     this.y = gh < WATER_Y ? WATER_Y - 0.9 : gh;
     animateHuman(this.m, dt, this.speed, { aim, gun: !!this.weapon && aim, punch: this.punchAnim, handsUp: this.surrender > 0, twoHanded: this.weapon === 'smg' || this.weapon === 'shotgun' });
     this.syncModel();
@@ -407,7 +413,7 @@ export class NPCManager {
     const lx = Math.cos(v.h), lz = -Math.sin(v.h);
     npc.x = v.x + lx * (v.spec.wid / 2 + 0.6);
     npc.z = v.z + lz * (v.spec.wid / 2 + 0.6);
-    npc.y = this.game.world.groundHeight(npc.x, npc.z);
+    npc.y = this.game.world.groundHeight(npc.x, npc.z, v.y);
     npc.h = v.h;
     npc.state = 'wander';
     npc.initPath();
@@ -438,7 +444,10 @@ export class NPCManager {
         else if (side === 2) { x = b.x0 + 2; z = b.z0 + 2 + (b.z1 - b.z0 - 4) * t; }
         else { x = b.x1 - 2; z = b.z0 + 2 + (b.z1 - b.z0 - 4) * t; }
         const d = districtOf(bx, bz);
-        if (d !== 'industrial' || chance(0.4)) {
+        if ((d === 'hood' || d === 'court') && chance(0.35)) {
+          const n = this.spawn('gang', x, z, HOOD_LOOK());
+          n.weapon = chance(0.55) ? 'pistol' : null; n.turf = true;
+        } else if (d !== 'industrial' || chance(0.4)) {
           const n = this.spawn('civ', x, z);
           if (d === 'industrial' && chance(0.5)) { n.kind = 'gang'; n.weapon = chance(0.5) ? 'pistol' : null; }
         }

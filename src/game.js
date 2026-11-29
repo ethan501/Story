@@ -675,6 +675,13 @@ export class Game {
     this.markers.update(dt);
     this.lights.update(dt);
     this.world.update(dt);
+    // burning barrels in Southside
+    this.fireT = (this.fireT || 0) - dt;
+    if (this.fireT <= 0 && this.world.fires) {
+      this.fireT = 0.09;
+      const p = this.player;
+      for (const f of this.world.fires) if (Math.abs(f.x - p.x) < 70 && Math.abs(f.z - p.z) < 70) this.effects.fire(f.x + rand(-0.2, 0.2), f.y, f.z + rand(-0.2, 0.2));
+    }
     this.effects.update(dt);
     this.updateTraffic(dt);
     this.updateShops(dt);

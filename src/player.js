@@ -168,7 +168,7 @@ export class Player {
     };
     let pos = tryPos(1) || (side = -1, tryPos(-1)) || { x: v.x, z: v.z };
     if (!pos) pos = { x: v.x, z: v.z };
-    this.x = pos.x; this.z = pos.z; this.y = Math.max(v.y, g.world.groundHeight(this.x, this.z));
+    this.x = pos.x; this.z = pos.z; this.y = Math.max(v.y, g.world.groundHeight(this.x, this.z, v.y));
     this.h = v.h;
     this.vx = fast ? v.vx * 0.5 : 0; this.vz = fast ? v.vz * 0.5 : 0; this.vy = 0;
     if (fast && !force) {
@@ -235,6 +235,7 @@ export class Player {
     this.x += this.vx * dt; this.z += this.vz * dt; this.y += this.vy * dt;
     // world collisions
     for (const c of world.query(this.x, this.z, 1)) {
+      if (c.minY > this.y + 1.7) continue;
       if (c.maxY < this.y + 0.3) {
         // can stand on low objects (containers, fountains)
         if (this.x > c.minX - 0.2 && this.x < c.maxX + 0.2 && this.z > c.minZ - 0.2 && this.z < c.maxZ + 0.2 && this.y < c.maxY + 0.05 && this.vy <= 0) {
@@ -267,7 +268,7 @@ export class Player {
       this.x += res.nx * res.pen; this.z += res.nz * res.pen;
     }
     // ground
-    const gh = world.groundHeight(this.x, this.z);
+    const gh = world.groundHeight(this.x, this.z, this.y);
     const inWater = world.isWater(this.x, this.z) && gh < WATER_Y;
     if (inWater && this.y < WATER_Y - 0.8) {
       this.swimming = true;
