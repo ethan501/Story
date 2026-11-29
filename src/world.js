@@ -3,7 +3,7 @@ import { mulberry32, clamp } from './utils.js';
 import { rayAABB } from './physics.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
-  makeFacade, makeShopfront, makeWaterNormal,
+  makeFacade, makeShopfront, makeWaterNormal, makeAdAtlas,
   makeWindowTextures, makeRoadTexture, makeConcreteTexture, makeGrassTexture,
   makeSandTexture, makeWoodTexture, makeGlowTexture,
 } from './textures.js';
@@ -295,6 +295,8 @@ export class World {
     const bld = new GeoBuilder();      // punched-window facades
     const gls = new GeoBuilder();      // glass curtain-wall towers
     const shop = new GeoBuilder();     // ground-floor storefronts
+    const ads = new GeoBuilder();      // billboard faces
+    this.props = { bench: [], bin: [], hydrant: [], shelter: [] };
     const plain = new GeoBuilder();    // untextured props, roofs
     const walk = new GeoBuilder();     // sidewalks (concrete)
     const grass = new GeoBuilder();
@@ -376,6 +378,25 @@ export class World {
         for (let k = 0; k < 2; k++) {
           const ax = x0 + 2 + rnd() * (x1 - x0 - 5), az = z0 + 2 + rnd() * (z1 - z0 - 5);
           plain.box(ax, ax + 2, h, h + 1.4, az, az + 2, C('#9a9a9a'));
+        }
+      }
+      // rooftop billboard
+      if (h < 70 && h > 10 && rnd() < 0.3) {
+        const cell = Math.floor(rnd() * 6), u0 = (cell % 3) / 3, v0 = Math.floor(cell / 3) / 2;
+        const uv = [u0, 1 - v0 - 0.5, u0 + 1 / 3, 1 - v0 - 0.5, u0 + 1 / 3, 1 - v0, u0, 1 - v0];
+        const bw = Math.min(14, (x1 - x0) * 0.8), bh = bw / 2, by = h + 3;
+        const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
+        const white = C('#ffffff');
+        if (rnd() < 0.5) {
+          const zf = rnd() < 0.5 ? z1 - 1 : z0 + 1, dir = zf > cz ? 1 : -1;
+          ads.face(dir > 0 ? [cx - bw / 2, by, zf + 0.06] : [cx + bw / 2, by, zf - 0.06], [dir * bw, 0, 0], [0, bh, 0], white, uv);
+          plain.box(cx - bw / 2, cx + bw / 2, by, by + bh, zf - 0.05 * dir - 0.05, zf - 0.05 * dir + 0.05, C('#30343a'));
+          for (const px of [cx - bw / 3, cx + bw / 3]) plain.box(px - 0.15, px + 0.15, h, by, zf - 0.15, zf + 0.15, C('#4a4f55'));
+        } else {
+          const xf = rnd() < 0.5 ? x1 - 1 : x0 + 1, dir = xf > cx ? 1 : -1;
+          ads.face(dir > 0 ? [xf + 0.06, by, cz + bw / 2] : [xf - 0.06, by, cz - bw / 2], [0, 0, -dir * bw], [0, bh, 0], white, uv);
+          plain.box(xf - 0.05, xf + 0.05, by, by + bh, cz - bw / 2, cz + bw / 2, C('#30343a'));
+          for (const pz of [cz - bw / 3, cz + bw / 3]) plain.box(xf - 0.15, xf + 0.15, h, by, pz - 0.15, pz + 0.15, C('#4a4f55'));
         }
       }
       // neon strip near the base or top
@@ -551,6 +572,20 @@ export class World {
           }
         }
 
+        // street furniture
+        if (dist === 'downtown' || dist === 'midtown' || dist === 'beach') {
+          const inset = 1.0;
+          for (const [side, s0] of [[0, 30], [1, 48], [2, 30], [3, 48]]) {
+            const r = rnd();
+            const kind = r < 0.35 ? 'bench' : r < 0.65 ? 'bin' : r < 0.85 ? 'hydrant' : 'shelter';
+            let x, z, h;
+            if (side === 0) { x = b.x0 + s0; z = b.z0 + inset; h = Math.PI; }
+            else if (side === 1) { x = b.x0 + s0; z = b.z1 - inset; h = 0; }
+            else if (side === 2) { x = b.x0 + inset; z = b.z0 + s0; h = -Math.PI / 2; }
+            else { x = b.x1 - inset; z = b.z0 + s0; h = Math.PI / 2; }
+            this.props[kind].push({ x, z, h });
+          }
+        }
         // street trees on sidewalks for residential / midtown
         if (dist === 'residential' || dist === 'midtown') {
           for (let s = b.x0 + 8; s < b.x1 - 6; s += 16) {
@@ -734,6 +769,11 @@ export class World {
     addMesh(bld, officeMat, true, true);
     addMesh(gls, glassMat, true, true);
     addMesh(shop, shopMat, false, true);
+    const adTex = makeAdAtlas();
+    this.adMat = new THREE.MeshStandardMaterial({ map: adTex, emissiveMap: adTex, emissive: new THREE.Color('#ffffff'), emissiveIntensity: 0.15, roughness: 0.5 });
+    addMesh(ads, this.adMat, false, false);
+    this.buildProps();
+    this.buildMountains();
     addMesh(plain, plainMat, true, true);
     addMesh(walk, walkMat, false, true);
     addMesh(grass, grassMat, false, true);
@@ -856,6 +896,55 @@ export class World {
     this.lightPools.setMatrixAt(l.index, m4); this.lightPools.instanceMatrix.needsUpdate = true;
   }
 
+  buildProps() {
+    const scene = this.scene;
+    const mk = (geos, color, rough = 0.6, metal = 0.2) => ({ geo: mergeGeometries(geos), mat: new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal }) });
+    const B = (w, h, d, x, y, z) => new THREE.BoxGeometry(w, h, d).translate(x, y, z);
+    const defs = {
+      bench: [mk([B(1.8, 0.08, 0.45, 0, 0.62, 0), B(1.8, 0.4, 0.06, 0, 0.9, -0.2)], '#6b4a2e', 0.8, 0), mk([B(0.08, 0.47, 0.4, -0.8, 0.39, 0), B(0.08, 0.47, 0.4, 0.8, 0.39, 0)], '#2b2f33', 0.4, 0.8)],
+      bin: [mk([new THREE.CylinderGeometry(0.28, 0.25, 0.95, 12).translate(0, 0.62, 0)], '#2f5a3a', 0.5, 0.4)],
+      hydrant: [mk([new THREE.CylinderGeometry(0.13, 0.16, 0.6, 10).translate(0, 0.45, 0), new THREE.SphereGeometry(0.14, 10, 6).translate(0, 0.75, 0), B(0.42, 0.09, 0.09, 0, 0.55, 0)], '#c8261e', 0.45, 0.3)],
+      shelter: [mk([B(3.2, 0.1, 1.5, 0, 2.6, -0.1), B(0.08, 2.45, 0.08, -1.5, 1.38, -0.75), B(0.08, 2.45, 0.08, 1.5, 1.38, -0.75), B(3.0, 0.08, 0.4, 0, 0.6, -0.6)], '#3a3f45', 0.4, 0.7),
+        mk([B(3.0, 1.9, 0.04, 0, 1.55, -0.8)], '#9fc3d8', 0.05, 0.6)],
+    };
+    const radius = { bench: 0.5, bin: 0.3, hydrant: 0.2, shelter: 0 };
+    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), one = new THREE.Vector3(1, 1, 1), pos = new THREE.Vector3();
+    for (const [kind, list] of Object.entries(this.props)) {
+      if (!list.length) continue;
+      for (const part of defs[kind]) {
+        const im = new THREE.InstancedMesh(part.geo, part.mat, list.length);
+        list.forEach((p, i) => { q.setFromAxisAngle(up, p.h); pos.set(p.x, CURB, p.z); m4.compose(pos, q, one); im.setMatrixAt(i, m4); });
+        im.castShadow = true;
+        if (kind === 'shelter' && part === defs.shelter[1]) { part.mat.transparent = true; part.mat.opacity = 0.45; im.castShadow = false; }
+        scene.add(im);
+      }
+      if (radius[kind]) for (const p of list) this.addCollider({ minX: p.x - radius[kind], maxX: p.x + radius[kind], minZ: p.z - radius[kind], maxZ: p.z + radius[kind], maxY: 1.1, type: 'pole' });
+    }
+  }
+
+  // Low hazy mountain range on the horizon (mainland across the bay)
+  buildMountains() {
+    const pos = [], idx = [];
+    const segs = 120, R0 = 1250, rnd = mulberry32(31);
+    const hts = [];
+    for (let i = 0; i <= segs; i++) {
+      const a = (i / segs) * Math.PI * 2;
+      // taller to the north-west, almost flat to the east (open ocean)
+      const bias = Math.max(0, Math.cos(a - Math.PI * 1.25));
+      const h = (40 + 160 * bias * bias) * (0.6 + 0.6 * Math.abs(Math.sin(a * 7.3 + rnd() * 2)) + rnd() * 0.3);
+      hts.push(h);
+      pos.push(Math.cos(a) * R0, -5, Math.sin(a) * R0, Math.cos(a) * (R0 + 120), h, Math.sin(a) * (R0 + 120));
+      if (i < segs) { const b = i * 2; idx.push(b, b + 1, b + 2, b + 1, b + 3, b + 2); }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setIndex(idx);
+    this.mountainMat = new THREE.MeshBasicMaterial({ color: '#7f93a8', fog: false, side: THREE.DoubleSide });
+    const m = new THREE.Mesh(geo, this.mountainMat);
+    m.renderOrder = -0.5;
+    this.scene.add(m);
+  }
+
   setNight(f, rain = 0) {
     // f: 0 day .. 1 full night. Emissive values above 1 feed the bloom pass.
     for (const m of this.buildingMats) m.emissiveIntensity = f * 0.95;
@@ -868,6 +957,7 @@ export class World {
     this.roadMat.roughness = 0.88 - rain * 0.62;
     this.roadMat.color.setScalar(1 - rain * 0.35);
     this.walkMat.roughness = 0.92 - rain * 0.5;
+    this.adMat.emissiveIntensity = 0.12 + f * 0.9;
   }
 
   update(dt) {

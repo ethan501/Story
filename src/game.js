@@ -44,7 +44,7 @@ export class Game {
     container.prepend(renderer.domElement);
 
     const scene = this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.3, 1600);
+    this.camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.4, 2600);
     scene.fog = new THREE.Fog('#a9d0f5', high ? 260 : 160, high ? 950 : 600);
     this.hemi = new THREE.HemisphereLight('#cfe6ff', '#5a5040', 0.9);
     scene.add(this.hemi);
@@ -132,6 +132,7 @@ export class Game {
     // haze colour that blends buildings into the sky near the horizon
     const fog = C('#0d1324').lerp(C('#8fb0d4'), day).lerp(C('#f2b48a'), sunset * 0.7).lerp(C('#7d8790').multiplyScalar(1 - night * 0.8), rain * 0.8);
     this.scene.fog.color.copy(fog);
+    this.world.mountainMat.color.copy(fog).lerp(C('#3d4f63').multiplyScalar(1 - night * 0.85), 0.35);
     this.starMat.opacity = Math.max(0, night - 0.3) * 1.2 * (1 - rain);
     const p = this.player;
     const px = p.vehicle ? p.vehicle.x : p.x, pz = p.vehicle ? p.vehicle.z : p.z;

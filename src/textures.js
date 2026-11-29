@@ -304,3 +304,35 @@ export function makeWaterNormal() {
   g.putImageData(img, 0, 0);
   return finish(c, false);
 }
+
+// Billboard ads (invented brands). 3x2 atlas, each cell 512x256.
+export function makeAdAtlas() {
+  const CW = 512, CH = 256;
+  const c = makeCanvas(CW * 3, CH * 2), g = c.getContext('2d');
+  const ads = [
+    { bg: ['#ff3d6e', '#ff9a3d'], title: 'FIZZ', sub: 'the loud cola', fg: '#fff' },
+    { bg: ['#0b2a4a', '#1f7ac2'], title: 'CORAL COAST', sub: 'condos from $9.9M', fg: '#ffe7b0' },
+    { bg: ['#ffd23d', '#ff8a1a'], title: 'BURGER BLAST', sub: 'now 40% more blast', fg: '#3a1400' },
+    { bg: ['#141414', '#3a3a3a'], title: 'VOLTRA', sub: 'drive the future. maybe.', fg: '#3dff8a' },
+    { bg: ['#6a2cff', '#ff2ec4'], title: 'NEON 88.1', sub: 'synthwave all night', fg: '#fff' },
+    { bg: ['#e8f4ff', '#9ad0ff'], title: 'SOLANO AIR', sub: 'leave while you still can', fg: '#0b2a4a' },
+  ];
+  ads.forEach((a, i) => {
+    const x = (i % 3) * CW, y = Math.floor(i / 3) * CH;
+    const gr = g.createLinearGradient(x, y, x + CW, y + CH);
+    gr.addColorStop(0, a.bg[0]); gr.addColorStop(1, a.bg[1]);
+    g.fillStyle = gr; g.fillRect(x, y, CW, CH);
+    g.fillStyle = 'rgba(255,255,255,0.12)';
+    g.beginPath(); g.arc(x + CW * 0.85, y + CH * 0.3, 110, 0, Math.PI * 2); g.fill();
+    g.fillStyle = a.fg; g.textAlign = 'left'; g.textBaseline = 'middle';
+    g.font = 'italic 900 88px sans-serif';
+    g.fillText(a.title, x + 28, y + CH * 0.42, CW - 56);
+    g.font = '600 34px sans-serif';
+    g.fillText(a.sub, x + 30, y + CH * 0.78, CW - 60);
+    g.strokeStyle = 'rgba(0,0,0,0.5)'; g.lineWidth = 10; g.strokeRect(x + 5, y + 5, CW - 10, CH - 10);
+  });
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 8;
+  return t;
+}

@@ -55,7 +55,7 @@ export class RenderPipeline {
 
     // Physically based sky (Rayleigh/Mie scattering)
     this.sky = new Sky();
-    this.sky.scale.setScalar(1500);
+    this.sky.scale.setScalar(3000);
     this.sky.material.depthWrite = false;
     const u = this.sky.material.uniforms;
     u.turbidity.value = 2.6;
