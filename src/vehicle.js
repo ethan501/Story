@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { clamp, pick, rand } from './utils.js';
 import { circleVsAABB } from './physics.js';
-import { mergeVertices, toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { mergeVertices, toCreasedNormals, mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { WATER_Y } from './world.js';
 
 export const SPECS = {
@@ -62,6 +62,109 @@ const PROFILES = {
 PROFILES.taxi = PROFILES.sedan;
 PROFILES.police = PROFILES.sedan;
 
+// ---------------------------------------------------------------------------
+// Parametric car body: a smooth shell shaped by roof-line, width and belt-line curves.
+// Faces are sorted into paint / glass / dark trim by where they sit on the body.
+// ---------------------------------------------------------------------------
+const BODY = {
+  sedan: { top: [[0, 0.5], [0.06, 0.58], [0.2, 0.62], [0.29, 0.86], [0.37, 0.98], [0.57, 1.0], [0.65, 0.93], [0.74, 0.64], [0.9, 0.57], [1, 0.48]], belt: 0.6, e: 0.24 },
+  sports: { top: [[0, 0.5], [0.1, 0.6], [0.24, 0.66], [0.36, 0.9], [0.48, 0.99], [0.58, 0.93], [0.71, 0.62], [0.9, 0.46], [1, 0.36]], belt: 0.6, e: 0.36 },
+  muscle: { top: [[0, 0.6], [0.14, 0.64], [0.25, 0.67], [0.31, 0.93], [0.4, 1.0], [0.57, 1.0], [0.63, 0.92], [0.71, 0.67], [1, 0.6]], belt: 0.64, e: 0.2 },
+  compact: { top: [[0, 0.58], [0.03, 0.88], [0.1, 0.99], [0.58, 1.0], [0.67, 0.9], [0.76, 0.62], [0.92, 0.55], [1, 0.44]], belt: 0.58, e: 0.28 },
+  suv: { top: [[0, 0.86], [0.05, 0.98], [0.66, 1.0], [0.72, 0.92], [0.78, 0.64], [0.93, 0.58], [1, 0.5]], belt: 0.6, e: 0.18 },
+  van: { top: [[0, 0.95], [0.04, 1.0], [0.74, 1.0], [0.8, 0.93], [0.88, 0.63], [1, 0.55]], belt: 0.6, e: 0.14, glassFrom: 0.72 },
+  armored: { top: [[0, 0.96], [0.04, 1.0], [0.76, 1.0], [0.82, 0.93], [0.9, 0.66], [1, 0.58]], belt: 0.66, e: 0.12, glassFrom: 0.78 },
+};
+BODY.taxi = BODY.sedan; BODY.police = BODY.sedan;
+const spow = (t, e) => Math.sign(t) * Math.pow(Math.abs(t), e);
+function curve(pts) {
+  return (u) => {
+    if (u <= pts[0][0]) return pts[0][1];
+    for (let i = 1; i < pts.length; i++) {
+      if (u <= pts[i][0]) {
+        const [u0, v0] = pts[i - 1], [u1, v1] = pts[i];
+        const t = (u - u0) / (u1 - u0), s = t * t * (3 - 2 * t);
+        return v0 + (v1 - v0) * s;
+      }
+    }
+    return pts[pts.length - 1][1];
+  };
+}
+function parametricBody(type, L, W, H, clearance, wheelZ) {
+  const B = BODY[type];
+  const topF = curve(B.top);
+  const widF = curve([[0, 0.9], [0.12, 0.99], [0.5, 1.0], [0.88, 0.99], [1, 0.9]]);
+  const bh = H - clearance;
+  const beltY = clearance + B.belt * bh;
+  const nu = 44, nv = 30;
+  const pos = [], us = [];
+  for (let i = 0; i <= nu; i++) {
+    const u = 0.5 - 0.5 * Math.cos((Math.PI * i) / nu); // denser near the bumpers
+    const end = Math.pow(Math.max(0, 1 - Math.pow(Math.abs(2 * u - 1), 7)), 1 / 7);
+    const z = (u - 0.5) * L;
+    const top = clearance + topF(u) * bh, bot = clearance;
+    const mid = (top + bot) / 2, hh = (top - bot) / 2;
+    const hw = (W / 2) * widF(u);
+    for (let j = 0; j < nv; j++) {
+      const w = (j / nv) * Math.PI * 2;
+      let x = hw * end * spow(Math.cos(w), B.e);
+      let y = mid + hh * Math.pow(end, 0.3) * spow(Math.sin(w), B.e);
+      if (y > beltY) x *= 1 - 0.16 * Math.min(1, (y - beltY) / Math.max(0.1, top - beltY)); // tumblehome
+      // wheel arches: pull the lower sides in around each wheel
+      for (const wz of [wheelZ, -wheelZ]) {
+        const d = Math.hypot(z - wz, (y - 0.36) * 1.1);
+        if (d < 0.5 && Math.abs(x) > hw * 0.55 && y < clearance + 0.55) x *= 0.78 + 0.22 * (d / 0.5) ** 4;
+      }
+      pos.push(x, y, z); us.push(u);
+    }
+  }
+  const idx = { paint: [], glass: [], dark: [] };
+  const P = (k) => [pos[k * 3], pos[k * 3 + 1], pos[k * 3 + 2]];
+  const cabinLo = B.top.find(([, v]) => v > B.belt + 0.2)?.[0] ?? 0.3;
+  for (let i = 0; i < nu; i++) for (let j = 0; j < nv; j++) {
+    const a = i * nv + j, b = i * nv + ((j + 1) % nv), c = (i + 1) * nv + j, d = (i + 1) * nv + ((j + 1) % nv);
+    const pa = P(a), pb = P(b), pc = P(c), pd = P(d);
+    const cx = (pa[0] + pb[0] + pc[0] + pd[0]) / 4, cy = (pa[1] + pb[1] + pc[1] + pd[1]) / 4, cz = (pa[2] + pb[2] + pc[2] + pd[2]) / 4;
+    const u = (us[a] + us[c]) / 2;
+    const e1 = [pc[0] - pa[0], pc[1] - pa[1], pc[2] - pa[2]], e2 = [pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]];
+    let nx = e1[1] * e2[2] - e1[2] * e2[1], ny = e1[2] * e2[0] - e1[0] * e2[2], nz = e1[0] * e2[1] - e1[1] * e2[0];
+    const nl = Math.hypot(nx, ny, nz) || 1; nx /= nl; ny /= nl; nz /= nl;
+    const top = clearance + topF(u) * bh;
+    let cls = 'paint';
+    const inCabin = topF(u) > B.belt + 0.18 && (B.glassFrom == null || u > B.glassFrom);
+    if (inCabin && cy > beltY + 0.03 && cy < top - 0.07 && Math.abs(ny) < 0.9) {
+      cls = 'glass';
+      const pillar = Math.abs(nx) > 0.42 && Math.abs(nz) > 0.32; // A / C pillars at the glass corners
+      const bPillar = Math.abs(nx) > 0.6 && Math.abs(u - (cabinLo + 0.5) / 2 - 0.08) < 0.022;
+      if (pillar || bPillar) cls = 'paint';
+    }
+    if (cy < clearance + 0.1) cls = 'dark';
+    for (const wz of [wheelZ, -wheelZ]) if (Math.hypot(cz - wz, (cy - 0.36) * 1.1) < 0.47 && Math.abs(cx) > W * 0.3 && cy < clearance + 0.5) cls = 'dark';
+    idx[cls].push(a, b, c, b, d, c);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  const all = [...idx.paint, ...idx.glass, ...idx.dark];
+  g.setIndex(all);
+  g.addGroup(0, idx.paint.length, 0);
+  g.addGroup(idx.paint.length, idx.glass.length, 1);
+  g.addGroup(idx.paint.length + idx.glass.length, idx.dark.length, 2);
+  g.computeVertexNormals();
+  return { geo: g, beltY };
+}
+
+// Rounded tyre + spoked rim
+const tyreGeo = new THREE.TorusGeometry(0.255, 0.105, 10, 24).rotateY(Math.PI / 2);
+const rimGeo2 = (() => {
+  const parts = [new THREE.CylinderGeometry(0.22, 0.22, 0.05, 18).rotateZ(Math.PI / 2).translate(0.1, 0, 0), new THREE.CylinderGeometry(0.06, 0.06, 0.12, 10).rotateZ(Math.PI / 2).translate(0.13, 0, 0)];
+  for (let k = 0; k < 5; k++) {
+    const sp = new THREE.BoxGeometry(0.04, 0.2, 0.05).translate(0, 0.1, 0);
+    sp.rotateX((k / 5) * Math.PI * 2); sp.translate(0.14, 0, 0);
+    parts.push(sp);
+  }
+  return mergeGeometries(parts.map((p) => (p.index ? p.toNonIndexed() : p)).map((p) => { p.deleteAttribute('uv'); return p; }));
+})();
+
 // Clip a closed polygon to the half-plane coord <= limit (below) or >= limit (above). axis 0 = z, 1 = y.
 function clipY(pts, limit, below) { return clipAxis(pts, 1, limit, below); }
 function clipAxis(pts, ax, limit, below) {
@@ -109,46 +212,29 @@ export function createCarModel(type, color) {
   const mesh = (geo, mat) => { const m = new THREE.Mesh(geo, mat); m.castShadow = true; body.add(m); return m; };
   const prof = PROFILES[type];
   let beltY = clearance + (H - clearance) * 0.6, frontZ = L / 2;
+  const wheelZ = L / 2 - (type === 'truck' ? 1.2 : Math.min(0.95, L * 0.19));
+  let bodyMesh = null;
   if (prof) {
     const bh = H - clearance;
-    const pts = prof.pts.map(([z, y]) => [z * L, clearance + y * bh]);
-    beltY = clearance + prof.belt * bh;
     const roofY = clearance + 0.98 * bh;
-    // lower body (paint)
-    parts.paintMeshes.push(mesh(extrudeProfile(clipY(pts, beltY + 0.02, true), W, 0.12), p));
-    // glass greenhouse, narrowing towards the roof
-    const cabinW = W * 0.94;
-    const taper = (y) => 1 - 0.14 * Math.max(0, Math.min(1, (y - beltY) / (roofY - beltY)));
-    let cabin = clipY(pts, beltY - 0.02, false);
-    if (prof.glassFrom != null) {
-      // vans: solid body behind the cab, glass only up front
-      const zCut = prof.glassFrom * L;
-      parts.paintMeshes.push(mesh(extrudeProfile(clipAxis(cabin, 0, zCut, true), cabinW, 0.08, taper), p));
-      cabin = clipAxis(cabin, 0, zCut, false);
-    }
-    mesh(extrudeProfile(cabin, cabinW, 0.08, taper), M.glass);
-    // painted roof panel + pillars
-    const roofPts = clipY(cabin, roofY - 0.07, false);
-    if (roofPts.length > 2) parts.paintMeshes.push(mesh(extrudeProfile(roofPts, cabinW * 0.86 + 0.02, 0.06), p));
-    const zs = cabin.map((q) => q[0]);
-    const cz0 = Math.min(...zs), cz1 = Math.max(...zs);
-    const pillarH = roofY - beltY;
-    const bp = new THREE.BoxGeometry(cabinW * 0.9, pillarH, 0.12); bp.translate(0, beltY + pillarH / 2, cz0 + (cz1 - cz0) * 0.5);
-    if (prof.glassFrom == null) parts.paintMeshes.push(mesh(bp, p));
+    const built = parametricBody(type, L, W, H, clearance, wheelZ);
+    beltY = built.beltY;
+    bodyMesh = new THREE.Mesh(built.geo, [p, M.glass, M.dark]);
+    bodyMesh.castShadow = true;
+    const cz0 = -L * 0.2, cz1 = L * 0.25;
     // trim: dark sills, bumpers, grille, mirrors
-    const sill = new THREE.BoxGeometry(W + 0.02, 0.12, L * 0.62); sill.translate(0, clearance + 0.06, 0);
-    mesh(sill, M.dark);
     const grille = new THREE.BoxGeometry(W * 0.5, 0.18, 0.06); grille.translate(0, clearance + 0.25, L / 2 + 0.02);
     mesh(grille, M.dark);
     const bumperF = new THREE.BoxGeometry(W * 0.96, 0.12, 0.12); bumperF.translate(0, clearance + 0.1, L / 2 - 0.02);
     const bumperR = new THREE.BoxGeometry(W * 0.96, 0.12, 0.12); bumperR.translate(0, clearance + 0.1, -L / 2 + 0.02);
     mesh(bumperF, M.dark); mesh(bumperR, M.dark);
     for (const sx of [-1, 1]) {
-      const mir = new THREE.BoxGeometry(0.22, 0.12, 0.16); mir.translate(sx * (W / 2 + 0.06), beltY + 0.08, cz1 - 0.15);
+      const mir = new THREE.BoxGeometry(0.2, 0.11, 0.14); mir.translate(sx * (W / 2 + 0.02), beltY + 0.08, cz1);
       parts.paintMeshes.push(mesh(mir, p));
     }
-    const chromeLine = new THREE.BoxGeometry(cabinW + 0.02, 0.03, (cz1 - cz0) * 0.8); chromeLine.translate(0, beltY + 0.005, (cz0 + cz1) / 2);
-    mesh(chromeLine, M.chrome);
+    const plate = new THREE.BoxGeometry(0.5, 0.12, 0.03); plate.translate(0, clearance + 0.22, -L / 2 - 0.005);
+    mesh(plate, M.white);
+    for (const sx of [-1, 1]) for (const dz of [0.25, -0.55]) { const hd = new THREE.BoxGeometry(0.04, 0.035, 0.16); hd.translate(sx * (W / 2 - 0.02), beltY - 0.08, dz); mesh(hd, M.chrome); }
     frontZ = L / 2;
   } else {
     // truck: cab + box trailer
@@ -202,16 +288,18 @@ export function createCarModel(type, color) {
     box(0.42, 0.1, 0.05, M.tail, -W / 2 + 0.32, fy, -L / 2 - 0.03, body),
   ];
   // wheels
-  const wz = L / 2 - (type === 'truck' ? 1.2 : Math.min(0.95, L * 0.19));
+  const wz = wheelZ;
   const positions = [[W / 2 - 0.12, wz, true], [-W / 2 + 0.12, wz, true], [W / 2 - 0.12, -wz, false], [-W / 2 + 0.12, -wz, false]];
   if (type === 'truck') positions.push([W / 2 - 0.12, -wz + 1.0, false], [-W / 2 + 0.12, -wz + 1.0, false]);
   mergeByMaterial(body, parts);
+  if (bodyMesh) { body.add(bodyMesh); parts.paintMeshes.push(bodyMesh); }
   for (const [x, z, front] of positions) {
     const pivot = new THREE.Group();
     pivot.position.set(x, 0.36, z);
     const wheel = new THREE.Group();
-    const t = new THREE.Mesh(wheelGeo, M.tire); t.castShadow = true;
-    const r = new THREE.Mesh(rimGeo, M.rim);
+    const t = new THREE.Mesh(tyreGeo, M.tire); t.castShadow = true;
+    const r = new THREE.Mesh(rimGeo2, M.rim);
+    if (x < 0) r.scale.x = -1; // spokes face outwards on both sides
     wheel.add(t, r);
     pivot.add(wheel);
     g.add(pivot);

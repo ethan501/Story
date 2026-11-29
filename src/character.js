@@ -1,6 +1,20 @@
 import * as THREE from 'three';
 import { pick } from './utils.js';
 
+function mergeIdx(geos) {
+  let off = 0; const pos = [], nor = [], idx = [];
+  for (const g of geos) {
+    const p = g.attributes.position, n = g.attributes.normal;
+    for (let i = 0; i < p.count; i++) { pos.push(p.getX(i), p.getY(i), p.getZ(i)); nor.push(n.getX(i), n.getY(i), n.getZ(i)); }
+    for (let i = 0; i < g.index.count; i++) idx.push(g.index.getX(i) + off);
+    off += p.count;
+  }
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  out.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  out.setIndex(idx);
+  return out;
+}
 // Rounded body parts. Torso spans y 0..0.62 in its pivot; limbs hang down from their pivots.
 function shaped(geo, fn) { const p = geo.attributes.position; for (let i = 0; i < p.count; i++) { const v = fn(p.getX(i), p.getY(i), p.getZ(i)); p.setXYZ(i, v[0], v[1], v[2]); } geo.computeVertexNormals(); return geo; }
 const G = {
@@ -9,7 +23,10 @@ const G = {
   neck: new THREE.CylinderGeometry(0.055, 0.06, 0.12, 8).translate(0, -0.02, 0),
   head: new THREE.SphereGeometry(0.125, 16, 12).scale(0.95, 1.12, 1.02).translate(0, 0.13, 0.01),
   nose: new THREE.BoxGeometry(0.03, 0.05, 0.04).translate(0, 0.12, 0.13),
-  hair: new THREE.SphereGeometry(0.134, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.52).scale(1, 1.05, 1.08).translate(0, 0.15, -0.005),
+  hair: mergeIdx([
+    new THREE.SphereGeometry(0.134, 14, 6, 0, Math.PI * 2, 0, Math.PI * 0.4).scale(1, 1.05, 1.08).translate(0, 0.16, -0.012),
+    new THREE.SphereGeometry(0.136, 12, 6, Math.PI, Math.PI, Math.PI * 0.3, Math.PI * 0.36).scale(1, 1.08, 1.08).translate(0, 0.14, -0.01),
+  ]),
   hairLong: new THREE.CapsuleGeometry(0.11, 0.2, 3, 10).scale(1.15, 1, 0.55).translate(0, 0.04, -0.09),
   cap: new THREE.SphereGeometry(0.138, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.5).translate(0, 0.17, 0),
   visor: new THREE.BoxGeometry(0.2, 0.02, 0.12).translate(0, 0.18, 0.15),
@@ -76,73 +93,139 @@ function mergeParts(list) {
 }
 function vcMesh(geo) { const m = new THREE.Mesh(geo, VC_MAT); m.castShadow = true; return m; }
 
+// Painted face texture on the head (eyes, brows, mouth), cached per skin tone + variant.
+const faceCache = new Map();
+function faceMaterial(skin, hair, variant) {
+  const key = skin + hair + variant;
+  if (faceCache.has(key)) return faceCache.get(key);
+  const c = document.createElement('canvas'); c.width = 256; c.height = 128;
+  const g = c.getContext('2d');
+  g.fillStyle = skin; g.fillRect(0, 0, 256, 128);
+  // face centre sits at u = 0.25 on the sphere (facing +z)
+  const fx = 64, ey = 58;
+  const eyeDX = 11 + (variant % 2), brow = hair;
+  for (const sx of [-1, 1]) {
+    g.fillStyle = '#f4f1ec'; g.beginPath(); g.ellipse(fx + sx * eyeDX, ey, 6.2, 4.2, 0, 0, Math.PI * 2); g.fill();
+    g.fillStyle = ['#3b2a1a', '#2a4a6a', '#3a5a2a', '#1a1a1a'][variant % 4]; g.beginPath(); g.arc(fx + sx * eyeDX, ey + 0.4, 3.2, 0, Math.PI * 2); g.fill();
+    g.fillStyle = '#0a0a0a'; g.beginPath(); g.arc(fx + sx * eyeDX, ey + 0.4, 1.5, 0, Math.PI * 2); g.fill();
+    g.strokeStyle = brow; g.lineWidth = 3.2; g.beginPath(); g.moveTo(fx + sx * (eyeDX - 6), ey - 8 + (variant % 3 === 0 ? 1 : 0)); g.lineTo(fx + sx * (eyeDX + 6), ey - 9.5); g.stroke();
+  }
+  g.strokeStyle = 'rgba(0,0,0,0.25)'; g.lineWidth = 1.5; g.beginPath(); g.moveTo(fx, ey + 2); g.lineTo(fx - 2, ey + 12); g.lineTo(fx + 2, ey + 13); g.stroke();
+  g.strokeStyle = '#7a3a32'; g.lineWidth = 2.4; g.beginPath();
+  if (variant % 3 === 1) g.arc(fx, ey + 16, 6, 0.2, Math.PI - 0.2); else { g.moveTo(fx - 6, ey + 20); g.quadraticCurveTo(fx, ey + 22, fx + 6, ey + 20); }
+  g.stroke();
+  if (variant % 5 === 4) { g.fillStyle = hair; g.globalAlpha = 0.55; g.beginPath(); g.ellipse(fx, ey + 22, 14, 9, 0, 0, Math.PI); g.fill(); g.globalAlpha = 1; } // stubble / beard
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  const m = new THREE.MeshStandardMaterial({ map: t, roughness: 0.7 });
+  faceCache.set(key, m);
+  return m;
+}
+const headGeo = new THREE.SphereGeometry(0.125, 18, 14).scale(0.95, 1.12, 1.02);
+
+const L2 = {
+  thigh: shaped(new THREE.CapsuleGeometry(0.088, 0.3, 3, 10), (x, y, z) => [x * (0.9 + 0.2 * (y + 0.24) / 0.48), y - 0.22, z]),
+  shin: shaped(new THREE.CapsuleGeometry(0.07, 0.3, 3, 10), (x, y, z) => [x, y - 0.21, z * (1 + 0.15 * (y + 0.22) / 0.44)]),
+  shoe: new THREE.CapsuleGeometry(0.06, 0.13, 3, 8).rotateX(Math.PI / 2).scale(1.15, 0.85, 1).translate(0, -0.42, 0.05),
+  upper: new THREE.CapsuleGeometry(0.06, 0.2, 3, 8).translate(0, -0.15, 0),
+  fore: new THREE.CapsuleGeometry(0.052, 0.18, 3, 8).translate(0, -0.13, 0),
+  hand: new THREE.SphereGeometry(0.056, 8, 6).scale(0.9, 1.2, 0.75).translate(0, -0.29, 0.01),
+  belt: new THREE.CylinderGeometry(0.205, 0.205, 0.06, 14).scale(1.12, 1, 0.74).translate(0, 0.02, 0),
+  collar: new THREE.TorusGeometry(0.075, 0.02, 6, 12).rotateX(Math.PI / 2).translate(0, 0.62, 0.01),
+};
+
 export function createHuman(look = randomLook()) {
   const root = new THREE.Group();
-  const body = new THREE.Group(); // tilts when dead
+  const body = new THREE.Group(); // tilts when dead / leans when running
   root.add(body);
-  // torso (+vest) as one mesh
-  const torsoParts = [part(G.torso, look.shirt)];
+  const torsoParts = [part(G.torso, look.shirt), part(L2.belt, '#2a2420'), part(L2.collar, look.shirt)];
   if (look.skirt) torsoParts.push(part(G.skirt, look.skirt));
   if (look.vest) torsoParts.push(part(G.vest, look.vest, 0, 0.05, 0));
   const torso = vcMesh(mergeParts(torsoParts));
-  torso.position.set(0, 0.8, 0);
+  torso.position.set(0, 0.86, 0);
   body.add(torso);
-  const headPivot = new THREE.Group(); headPivot.position.set(0, 1.42, 0); body.add(headPivot);
-  const headParts = [part(G.head, look.skin), part(G.neck, look.skin), part(G.nose, look.skin), look.cap ? part(G.cap, look.cap) : part(G.hair, look.hair)];
-  if (look.cap) headParts.push(part(G.visor, look.cap));
-  if (look.longHair && !look.cap) headParts.push(part(G.hairLong, look.hair));
-  headPivot.add(vcMesh(mergeParts(headParts)));
-  const mkLimb = (geos, x, y) => {
-    const pivot = new THREE.Group(); pivot.position.set(x, y, 0); body.add(pivot);
-    pivot.add(vcMesh(mergeParts(geos)));
-    return pivot;
-  };
+  const headPivot = new THREE.Group(); headPivot.position.set(0, 1.48, 0); body.add(headPivot);
+  const variant = Math.floor(Math.random() * 20);
+  const head = new THREE.Mesh(headGeo, faceMaterial(look.skin, look.hair, variant));
+  head.position.y = 0.13; head.castShadow = true;
+  headPivot.add(head);
+  const hairParts = [part(G.neck, look.skin), part(G.nose, look.skin), look.cap ? part(G.cap, look.cap) : part(G.hair, look.hair)];
+  if (look.cap) hairParts.push(part(G.visor, look.cap));
+  if (look.longHair && !look.cap) hairParts.push(part(G.hairLong, look.hair));
+  headPivot.add(vcMesh(mergeParts(hairParts)));
   const sleeve = look.sleeves || look.skin;
-  const armL = mkLimb([part(G.arm, sleeve), part(G.hand, look.skin)], 0.3, 1.36);
-  const armR = mkLimb([part(G.arm, sleeve), part(G.hand, look.skin)], -0.3, 1.36);
-  const legL = mkLimb([part(G.leg, look.pants), part(G.shoe, look.shoes || '#222')], 0.12, 0.8);
-  const legR = mkLimb([part(G.leg, look.pants), part(G.shoe, look.shoes || '#222')], -0.12, 0.8);
+  const pants = look.skirt ? look.skin : look.pants;
+  // two-segment limbs: hip -> knee, shoulder -> elbow
+  const limb = (parent, x, y, upperGeos, lowerGeos, lowerY) => {
+    const top = new THREE.Group(); top.position.set(x, y, 0); parent.add(top);
+    top.add(vcMesh(mergeParts(upperGeos)));
+    const joint = new THREE.Group(); joint.position.y = lowerY; top.add(joint);
+    joint.add(vcMesh(mergeParts(lowerGeos)));
+    return [top, joint];
+  };
+  const [legL, kneeL] = limb(body, 0.11, 0.88, [part(L2.thigh, look.skirt ? look.skin : look.pants)], [part(L2.shin, pants), part(L2.shoe, look.shoes || '#222')], -0.45);
+  const [legR, kneeR] = limb(body, -0.11, 0.88, [part(L2.thigh, look.skirt ? look.skin : look.pants)], [part(L2.shin, pants), part(L2.shoe, look.shoes || '#222')], -0.45);
+  const [armL, elbowL] = limb(body, 0.29, 1.42, [part(L2.upper, look.shirt)], [part(L2.fore, sleeve), part(L2.hand, look.skin)], -0.3);
+  const [armR, elbowR] = limb(body, -0.29, 1.42, [part(L2.upper, look.shirt)], [part(L2.fore, sleeve), part(L2.hand, look.skin)], -0.3);
   const gun = new THREE.Mesh(G.gun, mat('#222'));
-  armR.add(gun);
+  gun.position.y = 0.3; // sits in the right hand
+  elbowR.add(gun);
   gun.visible = false;
-  return { root, body, torso, headPivot, armL, armR, legL, legR, gun, phase: Math.random() * 6, look };
+  return { root, body, torso, headPivot, armL, armR, legL, legR, kneeL, kneeR, elbowL, elbowR, gun, phase: Math.random() * 6, look };
 }
 
 // speed in m/s; state flags
 export function animateHuman(m, dt, speed, o = {}) {
+  const k = Math.min(1, dt * 12);
+  const set = (obj, ax, v) => { obj.rotation[ax] += (v - obj.rotation[ax]) * k; };
   if (o.dead) {
     m.body.rotation.x = THREE.MathUtils.lerp(m.body.rotation.x, -Math.PI / 2, Math.min(1, dt * 8));
     m.body.position.y = THREE.MathUtils.lerp(m.body.position.y, 0.18, Math.min(1, dt * 8));
-    m.legL.rotation.x = 0.1; m.legR.rotation.x = -0.15;
+    m.legL.rotation.x = 0.1; m.legR.rotation.x = -0.15; m.kneeL.rotation.x = 0.3; m.kneeR.rotation.x = 0.1;
     m.armL.rotation.z = 0.9; m.armR.rotation.z = -0.9; m.armL.rotation.x = m.armR.rotation.x = 0;
+    m.elbowL.rotation.x = -0.4; m.elbowR.rotation.x = -0.2;
     return;
   }
   m.body.rotation.x = 0;
-  m.body.position.y = 0;
-  m.armL.rotation.z = 0; m.armR.rotation.z = 0;
+  m.armL.rotation.z = 0.06; m.armR.rotation.z = -0.06;
   if (o.seated) {
-    m.legL.rotation.x = m.legR.rotation.x = -1.4;
-    m.armL.rotation.x = m.armR.rotation.x = -1.1;
+    m.body.position.y = 0;
+    m.legL.rotation.x = m.legR.rotation.x = -1.45;
+    m.kneeL.rotation.x = m.kneeR.rotation.x = 1.4;
+    m.armL.rotation.x = m.armR.rotation.x = -0.75;
+    m.elbowL.rotation.x = m.elbowR.rotation.x = -0.7;
     return;
   }
   const amt = Math.min(1, speed / 6);
-  m.phase += dt * (3 + speed * 1.6);
-  const s = Math.sin(m.phase) * amt * 0.9;
-  m.legL.rotation.x = s;
-  m.legR.rotation.x = -s;
-  m.armL.rotation.x = -s * 0.8;
-  m.armR.rotation.x = s * 0.8;
-  if (o.airborne) { m.legL.rotation.x = -0.5; m.legR.rotation.x = 0.3; m.armL.rotation.x = m.armR.rotation.x = -2.5; }
-  if (o.swim) { m.legL.rotation.x = s * 0.5; m.legR.rotation.x = -s * 0.5; m.armL.rotation.x = -2.6 + s; m.armR.rotation.x = -2.6 - s; }
+  const run = Math.max(0, Math.min(1, (speed - 3) / 4));
+  m.phase += dt * (3 + speed * 1.55);
+  const ph = m.phase, sn = Math.sin(ph);
+  const s = sn * amt * (0.75 + run * 0.25);
+  // legs: thigh swings, knee bends as the leg comes forward and pushes off
+  set(m.legL, 'x', s);
+  set(m.legR, 'x', -s);
+  set(m.kneeL, 'x', Math.max(0, -Math.sin(ph - 0.9)) * (0.25 + amt * 0.95) + run * 0.15);
+  set(m.kneeR, 'x', Math.max(0, Math.sin(ph - 0.9)) * (0.25 + amt * 0.95) + run * 0.15);
+  // arms counter-swing, elbows bend more when running
+  set(m.armL, 'x', -s * 0.75);
+  set(m.armR, 'x', s * 0.75);
+  set(m.elbowL, 'x', -0.15 - run * 1.1 - Math.max(0, s) * 0.3);
+  set(m.elbowR, 'x', -0.15 - run * 1.1 - Math.max(0, -s) * 0.3);
+  // lean into a run, bob with each step, sway the hips
+  m.body.rotation.x = run * 0.16;
+  m.body.position.y = Math.abs(Math.sin(ph)) * 0.05 * amt;
+  m.torso.rotation.y = sn * 0.12 * amt;
+  if (o.airborne) { set(m.legL, 'x', -0.7); set(m.legR, 'x', 0.2); set(m.kneeL, 'x', 1.2); set(m.kneeR, 'x', 0.6); set(m.armL, 'x', -2.4); set(m.armR, 'x', -2.4); }
+  if (o.swim) { m.legL.rotation.x = s * 0.5; m.legR.rotation.x = -s * 0.5; m.armL.rotation.x = -2.6 + s; m.armR.rotation.x = -2.6 - s; m.elbowL.rotation.x = m.elbowR.rotation.x = -0.2; }
   if (o.punch > 0) {
-    m.armR.rotation.x = -Math.PI / 2 * Math.sin(Math.min(1, o.punch) * Math.PI);
+    const pp = Math.sin(Math.min(1, o.punch) * Math.PI);
+    m.armR.rotation.x = -Math.PI / 2 * pp; m.elbowR.rotation.x = -1.6 * (1 - pp);
   }
   if (o.aim) {
-    m.armR.rotation.x = -Math.PI / 2 + (o.aimPitch || 0);
-    if (o.twoHanded) { m.armL.rotation.x = -Math.PI / 2 + (o.aimPitch || 0); m.armL.rotation.y = -0.5; }
+    m.armR.rotation.x = -Math.PI / 2 + (o.aimPitch || 0); m.elbowR.rotation.x = 0;
+    if (o.twoHanded) { m.armL.rotation.x = -Math.PI / 2 + (o.aimPitch || 0); m.armL.rotation.y = -0.55; m.elbowL.rotation.x = -0.25; }
     else m.armL.rotation.y = 0;
   } else m.armL.rotation.y = 0;
-  if (o.handsUp) { m.armL.rotation.x = m.armR.rotation.x = -Math.PI; }
+  if (o.handsUp) { m.armL.rotation.x = m.armR.rotation.x = -Math.PI; m.elbowL.rotation.x = m.elbowR.rotation.x = -0.3; }
   m.gun.visible = !!o.gun;
   m.headPivot.rotation.x = o.headPitch || 0;
 }

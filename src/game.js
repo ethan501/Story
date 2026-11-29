@@ -544,7 +544,10 @@ export class Game {
         const v = p.vehicle;
         v.health = v.maxHealth; v.burnTimer = -1;
         const col = pick(['#c0392b', '#2980b9', '#ecf0f1', '#16a085', '#f39c12', '#8e44ad', '#111', '#e84393', '#27ae60']);
-        for (const m of v.parts.paintMeshes) { m.material = m.material.clone(); m.material.color.set(col); }
+        for (const m of v.parts.paintMeshes) {
+          if (Array.isArray(m.material)) { m.material = m.material.slice(); m.material[0] = m.material[0].clone(); m.material[0].color.set(col); }
+          else { m.material = m.material.clone(); m.material.color.set(col); }
+        }
         this.police.clear();
         this.audio.cash();
         this.hud.msg('FRESH COAT', `New paint, no heat. ${formatMoney(cost)}`, 3, '#c77dff');
