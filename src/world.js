@@ -1036,12 +1036,16 @@ export class World {
           const inset = 1.0;
           for (const [side, s0] of [[0, 30], [1, 48], [2, 30], [3, 48]]) {
             const r = rnd();
-            const kind = dist === 'hood' ? (r < 0.5 ? 'bin' : 'hydrant') : r < 0.35 ? 'bench' : r < 0.65 ? 'bin' : r < 0.85 ? 'hydrant' : 'shelter';
+            const kind = dist === 'hood' ? 'bin' : r < 0.4 ? 'bench' : r < 0.8 ? 'bin' : 'shelter';
+            // short blocks: skip spots that would fall past the corner into the street
+            const len = side < 2 ? b.x1 - b.x0 : b.z1 - b.z0;
+            if (s0 > len - 10) continue;
             let x, z, h;
             if (side === 0) { x = b.x0 + s0; z = b.z0 + inset; h = Math.PI; }
             else if (side === 1) { x = b.x0 + s0; z = b.z1 - inset; h = 0; }
             else if (side === 2) { x = b.x0 + inset; z = b.z0 + s0; h = -Math.PI / 2; }
             else { x = b.x1 - inset; z = b.z0 + s0; h = Math.PI / 2; }
+            if (this.isRoad(x, z)) continue;
             this.props[kind].push({ x, z, h });
           }
         }
@@ -1378,6 +1382,33 @@ export class World {
     this.lampHeads.setMatrixAt(l.index, m4); this.lampHeads.instanceMatrix.needsUpdate = true;
     m4.makeScale(0, 0, 0);
     this.lightPools.setMatrixAt(l.index, m4); this.lightPools.instanceMatrix.needsUpdate = true;
+    // the fallen pole is cleared away after a few seconds and the lamp is put back later
+    l.downT = 0;
+    (this.fallenLamps ||= []).push(l);
+  }
+  updateFallenLamps(dt) {
+    if (!this.fallenLamps || !this.fallenLamps.length) return;
+    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), one = new THREE.Vector3(1, 1, 1);
+    this.fallenLamps = this.fallenLamps.filter((l) => {
+      const before = l.downT;
+      l.downT += dt;
+      if (before < 6 && l.downT >= 6) { // clear the wreck
+        m4.makeScale(0, 0, 0);
+        this.lampPoles.setMatrixAt(l.index, m4); this.lampHeads.setMatrixAt(l.index, m4);
+        this.lampPoles.instanceMatrix.needsUpdate = true; this.lampHeads.instanceMatrix.needsUpdate = true;
+      }
+      if (l.downT < 120) return true;
+      // stand it back up
+      q.setFromAxisAngle(up, l.dir);
+      m4.compose(new THREE.Vector3(l.x, this.groundHeight(l.x, l.z), l.z), q, one);
+      this.lampPoles.setMatrixAt(l.index, m4); this.lampHeads.setMatrixAt(l.index, m4);
+      const gx = l.x + Math.sin(l.dir) * 2.2, gz = l.z + Math.cos(l.dir) * 2.2;
+      m4.makeTranslation(gx, terrainH(gx, gz) + 0.05, gz);
+      this.lightPools.setMatrixAt(l.index, m4);
+      this.lampPoles.instanceMatrix.needsUpdate = true; this.lampHeads.instanceMatrix.needsUpdate = true; this.lightPools.instanceMatrix.needsUpdate = true;
+      l.collider.alive = true;
+      return false;
+    });
   }
 
   // Road surfaces: one textured strip per segment (streets / avenues), asphalt intersections,
@@ -1856,6 +1887,7 @@ export class World {
   }
 
   update(dt) {
+    this.updateFallenLamps(dt);
     this.seaNormal.offset.x += dt * 0.004;
     this.seaNormal.offset.y += dt * 0.0025;
     this.t = (this.t || 0) + dt;
