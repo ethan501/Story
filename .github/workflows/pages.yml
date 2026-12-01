@@ -26,14 +26,9 @@ jobs:
         with:
           node-version: 20
       - run: npm ci
-      - run: npm run build
-      - name: Collect site files
-        run: |
-          mkdir -p site/dist
-          cp index.html style.css site/
-          cp dist/game.js site/dist/
+      - run: npm run www
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: site
+          path: www
       - id: deployment
         uses: actions/deploy-pages@v4

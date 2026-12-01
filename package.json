@@ -4,7 +4,10 @@
   "description": "Solano Heat - an open-city crime sandbox game for the browser",
   "scripts": {
     "build": "esbuild src/main.js --bundle --format=esm --minify --target=es2020 --outfile=dist/game.js",
-    "dev": "esbuild src/main.js --bundle --format=esm --sourcemap --outfile=dist/game.js --watch --servedir=. --serve=8080"
+    "dev": "esbuild src/main.js --bundle --format=esm --sourcemap --outfile=dist/game.js --watch --servedir=. --serve=8080",
+    "www": "npm run build && node tools/build-www.mjs",
+    "android": "npm run www && npx cap sync android && npx cap open android",
+    "ios": "npm run www && npx cap sync ios && npx cap open ios"
   },
   "repository": {
     "type": "git",
@@ -21,7 +24,11 @@
     "three": "^0.170.0"
   },
   "devDependencies": {
-    "esbuild": "^0.24.0"
+    "@gltf-transform/core": "^4.1.1",
+    "@gltf-transform/extensions": "^4.1.1",
+    "@gltf-transform/functions": "^4.1.1",
+    "esbuild": "^0.24.0",
+    "meshoptimizer": "^0.21.0"
   },
   "private": true
 }

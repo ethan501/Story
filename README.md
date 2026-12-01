@@ -2,7 +2,7 @@
 
 An open-city crime sandbox that runs in the browser. You arrive in Port Solano, a sunny island city, with $250 and a cousin's phone number. Steal cars, take jobs from a garage owner and a dockside fixer, earn money, and stay ahead of the police.
 
-Built with [Three.js](https://threejs.org/). Everything (city, cars, people, textures, sound, music) is generated in code. There are no asset files.
+Built with [Three.js](https://threejs.org/) and made to be played on phones first (iOS and Android), with full keyboard and mouse support on desktop. The city, cars, aircraft, textures, sound and music are generated in code. The people and the pistol/shotgun models are free CC0 assets by [Quaternius](https://quaternius.com), see `models/LICENSE.md`; if they fail to load, the game falls back to its own procedural people.
 
 ## Play
 
@@ -11,6 +11,20 @@ Built with [Three.js](https://threejs.org/). Everything (city, cars, people, tex
 
 The built bundle (`dist/game.js`) is committed, so the folder also works as-is on any static host.
 
+### On a phone
+
+- **Install it as an app (PWA):** open the hosted game in Chrome on Android and choose *Install app*, or in Safari on iPhone/iPad tap *Share → Add to Home Screen*. It then launches fullscreen in landscape and works offline (`sw.js` caches the game and models).
+- **Native iOS / Android builds:** the repo includes a [Capacitor](https://capacitorjs.com/) config. On a Mac with Xcode (iOS) or any machine with Android Studio:
+
+  ```
+  npm install
+  npm install @capacitor/core @capacitor/cli @capacitor/ios @capacitor/android
+  npx cap add android      # and/or: npx cap add ios
+  npm run android          # or: npm run ios  (builds www/, syncs, opens the IDE)
+  ```
+
+  `npm run www` alone copies the playable web build into `www/` for any static host.
+
 ## Controls
 
 | Action | Keyboard / mouse | Touch |
@@ -18,6 +32,7 @@ The built bundle (`dist/game.js`) is committed, so the folder also works as-is o
 | Move / drive | WASD or arrow keys | Left-side joystick |
 | Look / aim | Mouse (click to capture) | Drag on the right side |
 | Sprint | Shift | RUN (or push the stick fully) |
+| Drive-by | Right mouse + left mouse | SHOOT |
 | Jump / handbrake | Space | JUMP |
 | Enter / exit vehicle | F | ENTER |
 | Attack / shoot | Left mouse | FIRE |
@@ -28,10 +43,14 @@ The built bundle (`dist/game.js`) is committed, so the folder also works as-is o
 | Start taxi fares (in a taxi) | T | JOB |
 | Map (click to set a waypoint) | M | MAP |
 | Pause | Esc or P | II |
-| **Planes:** throttle up / down | Shift / Space | RUN / JUMP |
+| **Planes:** throttle up / down | Shift / Space | THR+ / THR− |
 | **Planes:** pitch / roll | S pull up, W nose down / A, D | joystick |
-| **Helicopter:** climb / descend, tilt, turn | Shift / Space, W/S, A/D | RUN / JUMP, joystick |
-| Bail out (parachute opens automatically) | F | ENTER |
+| **Helicopter:** climb / descend, tilt, turn | Shift / Space, W/S, A/D | UP / DOWN, joystick |
+| **Jet / attack heli:** machine guns | Left mouse | GUNS |
+| **Jet / attack heli:** homing missile (locks onto the boxed target) | Right mouse, Ctrl or X | MSL |
+| Bail out (parachute opens automatically) | F | BAIL |
+
+On touch screens the buttons relabel themselves for walking, driving and flying, the game goes fullscreen and locks to landscape on the first tap where the browser allows it, and supported Android phones give haptic feedback for shots, hits and explosions.
 | FPS counter | ` | |
 
 If mouse capture is blocked (for example inside an embedded frame), hold any mouse button and drag to look.
@@ -46,17 +65,18 @@ If mouse capture is blocked (for example inside an embedded frame), hold any mou
   - **Solano Freeway**: an elevated ring road around the island with ocean views; it comes down to ground level in the middle of each side.
   - **Solano International**: an airport island reached by a causeway off the freeway, with a terminal, hangars, a control tower, a lit runway and aircraft to steal.
   - A full day/night cycle, rain, lit windows, neon and street-light pools.
-- **Flying.** A Skylark prop plane, a Vortex jet, an Albatross cargo plane and a Hornet helicopter wait at the airport. Taking one brings airport security after you.
+- **Flying.** A Skylark prop plane, a Vortex jet, an Albatross cargo plane and a Hornet helicopter wait at the airport. Taking one brings airport security after you. The Vortex and the Hornet carry machine guns and homing missiles, with a gunsight and a lock-on box in the HUD.
 - **Driving.** Ten vehicle types, from the Pico compact to the Hauler truck and the Strongbox armored van, with arcade handling, handbrake drifts, crash damage, smoke, fire and explosions. Six stunt ramps pay unique stunt bonuses.
 - **A living street.** Lane-following traffic that stops at red lights and honks when blocked, pedestrians who walk the sidewalks, cross streets, dive out of your way, flee gunfire and sometimes fight back. Drivers get out and run when you take their car.
 - **Wanted system.** Five stars. Cops witness crimes, chase you through the street grid, box you in, get out and shoot or arrest you. SWAT trucks show up at four stars, and so does a helicopter with a searchlight that you can shoot down. Break line of sight long enough and the stars fade. A respray shop clears your record for $250.
-- **Weapons.** Fists, pistol, SMG, shotgun, assault rifle, rocket launcher and grenades, with aim assist, headshots and drive-by shooting. Buy them at Iron & Lead gun shops or find them around the city.
+- **People.** Skinned, recoloured characters (casual, suits, workers, punks, SWAT...) animated by a procedural rig: walking, running, aiming, carrying rifles across the body, driving, surrendering, ragdoll-style falls.
+- **Weapons.** Fists, pistol, SMG, shotgun, assault rifle, rocket launcher and grenades, each with a visible model in the character's hand, aim assist, headshots and drive-by shooting. Buy them at Iron & Lead gun shops or find them around the city.
 - **Story.** Six jobs for two contacts, Ines at her garage and Dex at the docks: steal a sports car, collect a debt, deliver a hot package with the cops on your tail, win a street race, take back a truck from the Red Tide crew, and the final armored-truck heist and escape by boat.
 - **Side activities.** Taxi fares with tips and streak bonuses (press T in a taxi), vigilante missions (press T in a police car), 20 hidden packages, unique stunt jumps.
 - **Weather.** Rain rolls in now and then: darker skies, shorter view distance, slippery roads. Police set up roadblocks at three stars and up.
 - **Radio.** Three procedurally composed stations (synthwave, hip-hop, island pop) play in cars.
 - **Saving.** Walk into the green **H** marker at your safehouse. Progress is also saved after each job.
-- **Phones and tablets.** On-screen controls, a compact landscape layout and a lower graphics preset.
+- **Phones and tablets.** Installable fullscreen app, context-aware on-screen controls, haptics, a compact landscape layout and a lighter graphics preset.
 
 ## Cheats
 
@@ -82,8 +102,17 @@ src/audio.js       synthesized sound effects and radio stations
 src/hud.js         HUD, minimap with GPS route, full map, shop menu
 src/lights.js      traffic signals
 src/camera.js      third-person camera
-src/input.js       keyboard, mouse and touch input
-tools/make-artifact.js   builds a single self-contained HTML file
+src/input.js       keyboard, mouse and touch input, haptics, fullscreen
+src/character.js   people: procedural animation, skinned-model path and outfits
+src/models.js      model loader, recolouring and the bone rig adapter
+src/guns.js        weapon models held in the hand
+src/aircraft.js    planes and helicopter, flight model, guns and missiles
+models/            CC0 character and gun models (see models/LICENSE.md)
+sw.js, manifest.webmanifest, icons/   installable app (PWA)
+capacitor.config.json                 native iOS / Android wrapper config
+tools/prep-models.mjs    converts downloaded .glb models for the game
+tools/build-www.mjs      copies the playable build into www/
+tools/make-artifact.js   builds a self-contained HTML page
 ```
 
 `npm run dev` starts esbuild in watch-and-serve mode on port 8080.

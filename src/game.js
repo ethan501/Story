@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { World, roadCoord, N, CELL, HALF, CURB, WATER_Y, blockBounds } from './world.js';
 import { Effects } from './effects.js';
 import { Audio } from './audio.js';
-import { Input, setupTouch } from './input.js';
+import { Input, setupTouch, setTouchMode, buzz } from './input.js';
 import { HUD } from './hud.js';
 import { Police } from './police.js';
 import { NPCManager } from './npc.js';
@@ -78,7 +78,7 @@ export class Game {
     this.rig = new CameraRig(this.camera, this);
     this.weather = new Weather(this);
     this.timeScale = 1;
-    if (!high) { this.npcs.maxCiv = 22; }
+    if (!high) { this.npcs.maxCiv = 18; }
     this.maxTraffic = high ? 26 : 16;
 
     this.time = 0; this.clock = 15.5; this.money = 250;
@@ -94,7 +94,7 @@ export class Game {
     this.setupWorldStuff();
     this.Aircraft = Aircraft;
     this.spawnAircraft();
-    if (this.input.isTouch) setupTouch(this.input, document.getElementById('ui'));
+    if (this.input.isTouch) this.touchEl = setupTouch(this.input, document.getElementById('ui'));
     addEventListener('resize', () => this.onResize());
     this.setupMenus();
     const sh = this.world.locations.safehouse;
@@ -337,6 +337,7 @@ export class Game {
     this.audio.explosion({ x, z });
     const p = this.player;
     const pd = Math.hypot((p.vehicle ? p.vehicle.x : p.x) - x, (p.vehicle ? p.vehicle.z : p.z) - z);
+    if (pd < 40) buzz(pd < 15 ? 90 : 40);
     this.camShake(clamp(1.2 - pd / 60, 0, 1));
     const R = r * 1.6;
     for (const n of this.npcs.list) {
@@ -415,9 +416,12 @@ export class Game {
   }
   onEnterVehicle(v) {
     if (v.isAircraft) {
-      this.hud.help(v.spec.kind === 'heli'
-        ? '<b>Shift</b> climb, <b>Space</b> descend, <b>W/S</b> tilt forward/back, <b>A/D</b> turn. <b>F</b> to jump out.'
-        : '<b>Shift</b> throttle up, <b>Space</b> throttle down / brake, <b>A/D</b> roll (steer on the ground), <b>S</b> pull up, <b>W</b> nose down. Take off from the runway. <b>F</b> bails out with a parachute.', 9);
+      if (this.input.isTouch) this.hud.help(v.spec.kind === 'heli'
+        ? '<b>UP / DOWN</b> climb and descend, stick to tilt and turn. <b>BAIL</b> jumps out.' + (v.spec.guns ? ' <b>GUNS</b> fires, <b>MSL</b> launches a homing missile.' : '')
+        : '<b>THR+</b> to speed down the runway, pull the stick <b>down</b> to climb, left/right to roll. <b>BAIL</b> = parachute.' + (v.spec.guns ? ' <b>GUNS</b> fires, <b>MSL</b> launches a homing missile at the boxed target.' : ''), 9);
+      else this.hud.help(v.spec.kind === 'heli'
+        ? '<b>Shift</b> climb, <b>Space</b> descend, <b>W/S</b> tilt forward/back, <b>A/D</b> turn. <b>F</b> to jump out.' + (v.spec.guns ? ' <b>LMB</b> guns, <b>RMB</b> homing missile.' : '')
+        : '<b>Shift</b> throttle up, <b>Space</b> throttle down / brake, <b>A/D</b> roll (steer on the ground), <b>S</b> pull up, <b>W</b> nose down. Take off from the runway. <b>F</b> bails out with a parachute.' + (v.spec.guns ? ' <b>LMB</b> guns, <b>RMB</b> homing missile at the boxed target.' : ''), 9);
       if (v.airportSlot && !v.stolen) {
         v.stolen = true;
         this.hud.subtitle('Unauthorized aircraft movement on the apron. Security is on the way!', 3.5, 'Tower');
@@ -691,6 +695,7 @@ export class Game {
     // suppress weapon switching keys while shop is open
     if (this.hud.shopOpen) for (let k = 1; k <= 7; k++) inp.pressed.delete('Digit' + k);
     p.update(dt, inp);
+    if (this.touchEl) setTouchMode(this.touchEl, !p.vehicle ? 'foot' : p.vehicle.isAircraft ? (p.vehicle.spec.kind === 'heli' ? 'heli' : 'air') : 'car');
     this.missions.update(dt);
     for (const v of this.vehicles) if (v.ai && v.driver !== 'player') v.ai.update(dt);
     const px = p.vehicle ? p.vehicle.x : p.x, pz = p.vehicle ? p.vehicle.z : p.z;

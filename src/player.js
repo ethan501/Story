@@ -4,11 +4,12 @@ import { clamp, angleDiff, rand } from './utils.js';
 import { circleVsAABB, circleVsOBB } from './physics.js';
 import { WEAPONS, WEAPON_ORDER, traceShot } from './weapons.js';
 import { WATER_Y } from './world.js';
+import { buzz } from './input.js';
 
 export class Player {
   constructor(game) {
     this.game = game;
-    this.m = createHuman({ skin: '#b97a50', hair: '#1a120d', shirt: '#f2f2f2', pants: '#34507a', shoes: '#eeeeee', sleeves: '#b97a50' });
+    this.m = createHuman({ skin: '#b97a50', hair: '#1a120d', shirt: '#f2f2f2', pants: '#34507a', shoes: '#eeeeee', sleeves: '#b97a50', outfit: 'm_casual2', top: '#ececec', bottom: '#34507a' });
     game.scene.add(this.m.root);
     this.x = 0; this.z = 0; this.y = 0.15; this.h = 0;
     this.vx = 0; this.vz = 0; this.vy = 0;
@@ -59,6 +60,7 @@ export class Player {
   }
 
   damage(amount, attacker) {
+    if (amount > 2 && !this.dead) buzz(Math.min(80, 20 + amount));
     if (this.dead || this.game.godMode) return;
     if (this.armor > 0) {
       const a = Math.min(this.armor, amount * 0.75);
@@ -190,7 +192,7 @@ export class Player {
     if (v.isAircraft) {
       // planes: W/S pitch (stick), A/D roll, Shift throttle up, Space throttle down
       // helicopter: W/S tilt, A/D turn, Shift climb, Space descend
-      const up = input.down('ShiftLeft') || input.down('ShiftRight') || input.joy.run ? 1 : 0;
+      const up = input.down('ShiftLeft') || input.down('ShiftRight') ? 1 : 0;
       const down = input.down('Space') ? 1 : 0;
       if (v.spec.kind === 'heli') { v.ctl.pitch = input.axisY(); v.ctl.roll = input.axisX(); v.ctl.lift = up - down; }
       else { v.ctl.pitch = -input.axisY(); v.ctl.roll = input.axisX(); v.ctl.throttle = up - down; }
@@ -198,7 +200,7 @@ export class Player {
       if (input.hit('KeyF')) { this.exitVehicle(); return; }
       // weapons: fire = machine gun, aim / right click / Ctrl = missile
       if (v.spec.guns && !v.dead) {
-        if (input.fire()) v.fireGuns();
+        if (input.fire()) { v.fireGuns(); buzz(10); }
         if (input.aimHit() || input.hit('ControlLeft') || input.hit('KeyX')) v.fireMissile();
       }
       this.x = v.x; this.z = v.z; this.y = v.y;
@@ -209,7 +211,7 @@ export class Player {
     v.ctl.throttle = thr;
     v.ctl.steer = -input.axisX();
     v.ctl.handbrake = input.down('Space') ? 1 : 0;
-    if (input.hit('KeyH')) g.audio.horn(v);
+    if (input.hit('KeyH') || (input.isTouch && input.hit('ShiftLeft'))) g.audio.horn(v);
     if (input.hit('KeyR')) g.audio.nextStation();
     if (input.hit('KeyF') && v.speed < 30) { this.exitVehicle(); return; }
     // siren toggle for police cars
@@ -218,7 +220,7 @@ export class Player {
     this.speed = v.speed;
     // drive-by
     const w = WEAPONS[this.weapon];
-    this.aiming = input.aim() && !w.melee && !w.thrown && this.weapon !== 'rpg';
+    this.aiming = (input.aim() || (input.isTouch && input.fire())) && !w.melee && !w.thrown && this.weapon !== 'rpg';
     if (this.aiming && input.fire()) this.tryFire(input);
   }
 
@@ -323,10 +325,11 @@ export class Player {
       if (w.auto ? input.fire() : input.fireHit()) this.tryFire(input);
     }
     this.punchAnim = Math.max(0, this.punchAnim - dt * 3.5);
+    this.m.setWeapon(w.melee ? null : this.weapon);
     animateHuman(this.m, dt, this.speed, {
       aim: this.aiming || (this.fireT > -0.4 && !w.melee),
       aimPitch: -g.rig.pitch * 0.8,
-      gun: !w.melee && !w.thrown,
+      gun: !w.melee && (!w.thrown || this.m.skinned),
       punch: this.punchAnim,
       airborne: !this.grounded && !this.swimming && this.vy > 1,
       swim: this.swimming,
@@ -349,6 +352,7 @@ export class Player {
       this.clip[id]--;
     }
     this.fireT = w.rate;
+    buzz(w.auto ? 8 : 18);
     const cam = g.camera;
     let dir = this.aimDir.clone();
     // muzzle position

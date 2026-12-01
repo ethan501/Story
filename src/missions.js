@@ -138,7 +138,7 @@ class Collections extends Mission {
     this.p.weapon = 'pistol';
     const b = blockBounds(5, 0);
     const cx = (b.x0 + b.x1) / 2, cz = (b.z0 + b.z1) / 2;
-    this.benny = this.npc('target', cx + 6, cz + 6, { skin: '#d9a77a', hair: '#2a1a10', shirt: '#f5d142', pants: '#2b2b2b', shoes: '#fff' });
+    this.benny = this.npc('target', cx + 6, cz + 6, { skin: '#d9a77a', hair: '#2a1a10', shirt: '#f5d142', pants: '#2b2b2b', shoes: '#fff', outfit: 'm_beach', top: '#f5d142', bottom: '#2b2b2b' });
     this.benny.state = 'idle'; this.benny.weapon = 'pistol'; this.benny.health = 140;
     this.guards = [this.npc('gang', cx + 3, cz + 9), this.npc('gang', cx + 9, cz + 3)];
     for (const g of this.guards) { g.guard = true; g.home = { x: g.x, z: g.z }; g.state = 'wander'; }

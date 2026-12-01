@@ -71,6 +71,41 @@ export class Input {
   }
 }
 
+// Short haptic pulse on phones that support it (Android; iOS ignores it).
+let lastBuzz = 0;
+export function buzz(ms = 15) {
+  const now = performance.now();
+  if (now - lastBuzz < 60) return;
+  lastBuzz = now;
+  try { if (navigator.vibrate) navigator.vibrate(ms); } catch (e) { /* ignore */ }
+}
+
+// Go fullscreen and lock to landscape on the first touch (where the browser allows it).
+function goFullscreen() {
+  const d = document.documentElement;
+  const req = d.requestFullscreen || d.webkitRequestFullscreen;
+  if (!req || document.fullscreenElement || document.webkitFullscreenElement) return;
+  try {
+    const p = req.call(d, { navigationUI: 'hide' });
+    const lock = () => { try { const o = screen.orientation; if (o && o.lock) o.lock('landscape').catch(() => {}); } catch (e) { /* ignore */ } };
+    if (p && p.then) p.then(lock).catch(() => {}); else lock();
+  } catch (e) { /* ignore */ }
+}
+
+// Button labels per context: on foot, driving, flying
+const LABELS = {
+  foot: { Fire: 'FIRE', Aim: 'AIM', Space: 'JUMP', ShiftLeft: 'RUN', KeyF: 'ENTER' },
+  car: { Fire: 'SHOOT', Aim: 'AIM', Space: 'BRAKE', ShiftLeft: 'HORN', KeyF: 'EXIT' },
+  air: { Fire: 'GUNS', Aim: 'MSL', Space: 'THR&minus;', ShiftLeft: 'THR+', KeyF: 'BAIL' },
+  heli: { Fire: 'GUNS', Aim: 'MSL', Space: 'DOWN', ShiftLeft: 'UP', KeyF: 'BAIL' },
+};
+export function setTouchMode(el, mode) {
+  if (!el || el.dataset.mode === mode) return;
+  el.dataset.mode = mode;
+  const L = LABELS[mode] || LABELS.foot;
+  for (const b of el.querySelectorAll('.tbtn')) if (L[b.dataset.code]) b.innerHTML = L[b.dataset.code];
+}
+
 // On-screen controls for phones/tablets
 export function setupTouch(input, root) {
   const el = document.createElement('div');
@@ -79,8 +114,8 @@ export function setupTouch(input, root) {
     <div id="joyBase"><div id="joyKnob"></div></div>
     <div class="tbtn b-fire" data-code="Fire">FIRE</div>
     <div class="tbtn b-aim" data-code="Aim">AIM</div>
-    <div class="tbtn b-jump" data-code="Space">JUMP<br><small>BRAKE</small></div>
-    <div class="tbtn b-enter" data-code="KeyF">ENTER<br><small>EXIT</small></div>
+    <div class="tbtn b-jump" data-code="Space">JUMP</div>
+    <div class="tbtn b-enter" data-code="KeyF">ENTER</div>
     <div class="tbtn b-wpn" data-code="KeyE">WPN</div>
     <div class="tbtn small b-run" data-code="ShiftLeft">RUN</div>
     <div class="tbtn small b-job" data-code="KeyT">JOB</div>
@@ -94,12 +129,13 @@ export function setupTouch(input, root) {
   const R = 55;
   for (const b of el.querySelectorAll('.tbtn')) {
     const code = b.dataset.code;
-    b.addEventListener('touchstart', (e) => { e.preventDefault(); e.stopPropagation(); input.vpress(code); b.classList.add('on'); }, { passive: false });
+    b.addEventListener('touchstart', (e) => { e.preventDefault(); e.stopPropagation(); input.vpress(code); b.classList.add('on'); buzz(8); }, { passive: false });
     const up = (e) => { e.preventDefault(); input.vrelease(code); b.classList.remove('on'); };
     b.addEventListener('touchend', up, { passive: false });
     b.addEventListener('touchcancel', up, { passive: false });
   }
   const canvas = input.canvas;
+  addEventListener('touchend', goFullscreen, { once: true });
   canvas.addEventListener('touchstart', (e) => {
     e.preventDefault();
     for (const t of e.changedTouches) {

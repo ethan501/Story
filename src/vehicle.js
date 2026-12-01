@@ -29,13 +29,16 @@ function paint(hex) {
   return m;
 }
 const M = {
-  glass: new THREE.MeshPhysicalMaterial({ color: '#0b1218', metalness: 0.3, roughness: 0.03, envMapIntensity: 1.8 }),
+  glass: new THREE.MeshPhysicalMaterial({ color: '#16222c', metalness: 0.2, roughness: 0.02, envMapIntensity: 1.6, transparent: true, opacity: 0.52, depthWrite: false }),
+  seat: new THREE.MeshStandardMaterial({ color: '#2b2a2c', roughness: 0.9 }),
+  trimIn: new THREE.MeshStandardMaterial({ color: '#141516', roughness: 0.8 }),
   tire: new THREE.MeshStandardMaterial({ color: '#141414', roughness: 0.92 }),
   rim: new THREE.MeshStandardMaterial({ color: '#d0d4d8', metalness: 1, roughness: 0.22 }),
   chrome: new THREE.MeshStandardMaterial({ color: '#e6e8ea', metalness: 1, roughness: 0.12 }),
   dark: new THREE.MeshStandardMaterial({ color: '#1c1d1f', roughness: 0.6, metalness: 0.2 }),
   head: new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, 2.1, 1.8) }),
   tail: new THREE.MeshBasicMaterial({ color: new THREE.Color(1.4, 0.05, 0.05) }),
+  amber: new THREE.MeshBasicMaterial({ color: new THREE.Color(1.6, 0.7, 0.05) }),
   red: new THREE.MeshBasicMaterial({ color: new THREE.Color(3, 0.1, 0.1) }),
   blue: new THREE.MeshBasicMaterial({ color: new THREE.Color(0.1, 0.4, 3) }),
   off: new THREE.MeshBasicMaterial({ color: '#333' }),
@@ -150,7 +153,14 @@ function parametricBody(type, L, W, H, clearance, wheelZ) {
   g.addGroup(idx.paint.length, idx.glass.length, 1);
   g.addGroup(idx.paint.length + idx.glass.length, idx.dark.length, 2);
   g.computeVertexNormals();
-  return { geo: g, beltY };
+  // cabin extents (for the interior): where the roof is high and where the glasshouse is
+  let g0 = 1, g1 = 0, r0 = 1, r1 = 0;
+  for (let k = 0; k <= 200; k++) {
+    const u = k / 200, t = topF(u);
+    if (t > B.belt + 0.18) { g0 = Math.min(g0, u); g1 = Math.max(g1, u); }
+    if (t > 0.9) { r0 = Math.min(r0, u); r1 = Math.max(r1, u); }
+  }
+  return { geo: g, beltY, cabin: { z0: (g0 - 0.5) * L, z1: (g1 - 0.5) * L, roof0: (r0 - 0.5) * L, roof1: (r1 - 0.5) * L, roofY: clearance + topF((r0 + r1) / 2) * bh } };
 }
 
 // Rounded tyre + spoked rim
@@ -236,6 +246,46 @@ export function createCarModel(type, color) {
     mesh(plate, M.white);
     for (const sx of [-1, 1]) for (const dz of [0.25, -0.55]) { const hd = new THREE.BoxGeometry(0.04, 0.035, 0.16); hd.translate(sx * (W / 2 - 0.02), beltY - 0.08, dz); mesh(hd, M.chrome); }
     frontZ = L / 2;
+    // ---- interior, visible through the tinted glass
+    const cab = built.cabin;
+    const seatX = W * 0.22;
+    const rootY = H > 2 ? 0.28 : Math.min(-0.32, H - 1.78);
+    const seatY = Math.max(clearance + 0.12, rootY + 0.5);
+    const seatZ = L * (s.cabin[1] + 0.02);
+    const inner = W / 2 - 0.16;
+    const span = cab.z1 - cab.z0;
+    const floor = new THREE.BoxGeometry(inner * 2, 0.04, span); floor.translate(0, clearance + 0.06, (cab.z0 + cab.z1) / 2); mesh(floor, M.trimIn);
+    for (const sx of [-1, 1]) {
+      const door = new THREE.BoxGeometry(0.04, beltY - clearance - 0.05, span * 0.92); door.translate(sx * inner, (beltY + clearance) / 2, (cab.z0 + cab.z1) / 2); mesh(door, M.trimIn);
+    }
+    const headliner = new THREE.BoxGeometry(inner * 1.9, 0.03, Math.max(0.3, cab.roof1 - cab.roof0)); headliner.translate(0, cab.roofY - 0.08, (cab.roof0 + cab.roof1) / 2); mesh(headliner, M.seat);
+    const dashZ = Math.min(seatZ + 0.75, cab.z1 - 0.25);
+    const dash = new THREE.BoxGeometry(inner * 2, 0.2, 0.38); dash.translate(0, beltY - 0.06, dashZ); mesh(dash, M.trimIn);
+    const front = Math.abs(seatZ - cab.z0) > 1.1 || H > 2; // room for rear seats?
+    for (const sx of [-1, 1]) {
+      const cushion = new THREE.BoxGeometry(0.46, 0.12, 0.5); cushion.translate(sx * seatX, seatY, seatZ); mesh(cushion, M.seat);
+      const top = Math.min(seatY + 0.66, cab.roofY - 0.28), bh2 = Math.max(0.2, top - seatY);
+      const back = new THREE.BoxGeometry(0.46, bh2, 0.12); back.rotateX(-0.2); back.translate(sx * seatX, seatY + bh2 / 2 + 0.03, seatZ - 0.3); mesh(back, M.seat);
+      if (top + 0.2 < cab.roofY - 0.08) { const rest = new THREE.BoxGeometry(0.24, 0.16, 0.1); rest.translate(sx * seatX, top + 0.1, seatZ - 0.37); mesh(rest, M.seat); }
+    }
+    if (front && H <= 2) {
+      const rz = seatZ - 0.95;
+      const bench = new THREE.BoxGeometry(inner * 1.8, 0.12, 0.48); bench.translate(0, seatY, rz); mesh(bench, M.seat);
+      const bt = Math.max(0.2, Math.min(0.55, cab.roofY - 0.25 - seatY));
+      const bback = new THREE.BoxGeometry(inner * 1.8, bt, 0.12); bback.rotateX(-0.2); bback.translate(0, seatY + bt / 2 + 0.03, rz - 0.28); mesh(bback, M.seat);
+    }
+    const wheelRing = new THREE.TorusGeometry(0.17, 0.025, 6, 18); wheelRing.rotateX(-0.45); wheelRing.translate(seatX, beltY - 0.02, dashZ - 0.26); mesh(wheelRing, M.dark);
+    const column = new THREE.CylinderGeometry(0.03, 0.03, 0.3, 6); column.rotateX(Math.PI / 2 - 0.45); column.translate(seatX, beltY - 0.06, dashZ - 0.14); mesh(column, M.dark);
+    // ---- exterior details: chrome window line, grille slats, exhausts, front plate, light housings
+    for (const sx of [-1, 1]) {
+      const strip = new THREE.BoxGeometry(0.02, 0.025, span * 0.9); strip.translate(sx * (W / 2 - 0.035 - (W * 0.08) * 0.5), beltY + 0.015, (cab.z0 + cab.z1) / 2); mesh(strip, M.chrome);
+    }
+    for (let k = 0; k < 3; k++) { const sl = new THREE.BoxGeometry(W * 0.48, 0.018, 0.02); sl.translate(0, clearance + 0.19 + k * 0.05, L / 2 + 0.055); mesh(sl, M.chrome); }
+    const frame = new THREE.BoxGeometry(W * 0.54, 0.22, 0.04); frame.translate(0, clearance + 0.25, L / 2 + 0.005); mesh(frame, M.chrome);
+    const fplate = new THREE.BoxGeometry(0.5, 0.12, 0.03); fplate.translate(0, clearance + 0.08, L / 2 + 0.07); mesh(fplate, M.white);
+    for (const sx of type === 'sports' || type === 'muscle' ? [-0.35, -0.22, 0.22, 0.35] : [-0.4]) {
+      const ex = new THREE.CylinderGeometry(0.045, 0.045, 0.2, 10); ex.rotateX(Math.PI / 2); ex.translate(sx * W * 0.5, clearance + 0.05, -L / 2 - 0.02); mesh(ex, M.chrome);
+    }
   } else {
     // truck: cab + box trailer
     const cabL = 2.2;
@@ -282,10 +332,13 @@ export function createCarModel(type, color) {
   for (const sx of [-1, 1]) {
     const hl = new THREE.BoxGeometry(0.36, 0.11, 0.06); hl.translate(sx * (W / 2 - 0.3), fy, frontZ + 0.01);
     mesh(hl, M.head);
+    const hb = new THREE.BoxGeometry(0.42, 0.16, 0.05); hb.translate(sx * (W / 2 - 0.3), fy, frontZ - 0.005);
+    mesh(hb, M.chrome);
+    if (prof) { const ind = new THREE.BoxGeometry(0.1, 0.06, 0.05); ind.translate(sx * (W / 2 - 0.08), fy - 0.03, frontZ - 0.02); mesh(ind, M.amber); }
   }
   parts.tails = [
-    box(0.42, 0.1, 0.05, M.tail, W / 2 - 0.32, fy, -L / 2 - 0.03, body),
-    box(0.42, 0.1, 0.05, M.tail, -W / 2 + 0.32, fy, -L / 2 - 0.03, body),
+    box(0.5, 0.12, 0.05, M.tail, W / 2 - 0.34, fy, -L / 2 - 0.03, body),
+    box(0.5, 0.12, 0.05, M.tail, -W / 2 + 0.34, fy, -L / 2 - 0.03, body),
   ];
   // wheels
   const wz = wheelZ;

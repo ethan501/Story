@@ -5,10 +5,10 @@ import { circleVsAABB, circleVsOBB } from './physics.js';
 import { blockBounds, N, CURB, WATER_Y, districtOf, blockIdx } from './world.js';
 import { WEAPONS } from './weapons.js';
 
-const COP_LOOK = () => ({ skin: randomLook().skin, hair: '#222', shirt: '#1d3b6e', pants: '#14213d', shoes: '#111', cap: '#14213d', sleeves: '#1d3b6e' });
-const SWAT_LOOK = () => ({ skin: randomLook().skin, hair: '#222', shirt: '#2b2b2b', pants: '#1f1f1f', shoes: '#111', cap: '#111', vest: '#3a3a3a', sleeves: '#2b2b2b' });
-const GANG_LOOK = () => ({ ...randomLook(), shirt: pick(['#b3122e', '#8e0e22', '#d11a3a']), cap: chance(0.5) ? '#b3122e' : null, pants: '#1f1f1f' });
-const HOOD_LOOK = () => ({ ...randomLook(), shirt: pick(['#e0821f', '#f2f2f2', '#c8711a']), cap: chance(0.6) ? '#e0821f' : null, pants: pick(['#2b3a55', '#1f1f1f', '#5a5a5a']), longHair: false, skirt: null });
+const COP_LOOK = () => ({ skin: randomLook().skin, hair: '#222', shirt: '#1d3b6e', pants: '#14213d', shoes: '#111', cap: '#14213d', sleeves: '#1d3b6e', outfit: chance(0.25) ? 'f_casual' : 'm_casual2', top: '#1d3b6e', bottom: '#14213d' });
+const SWAT_LOOK = () => ({ skin: randomLook().skin, hair: '#222', shirt: '#2b2b2b', pants: '#1f1f1f', shoes: '#111', cap: '#111', vest: '#3a3a3a', sleeves: '#2b2b2b', outfit: 'm_swat' });
+const GANG_LOOK = () => ({ ...randomLook(), shirt: pick(['#b3122e', '#8e0e22', '#d11a3a']), cap: chance(0.5) ? '#b3122e' : null, pants: '#1f1f1f', outfit: pick(['m_punk', 'm_casual', 'm_casual2', 'f_punk']), top: pick(['#b3122e', '#8e0e22', '#d11a3a']), bottom: '#1f1f1f' });
+const HOOD_LOOK = () => ({ ...randomLook(), shirt: pick(['#e0821f', '#f2f2f2', '#c8711a']), cap: chance(0.6) ? '#e0821f' : null, pants: pick(['#2b3a55', '#1f1f1f', '#5a5a5a']), longHair: false, skirt: null, outfit: pick(['m_casual', 'm_casual2', 'm_beach']), top: pick(['#e0821f', '#c8711a', '#f2f2f2']), bottom: pick(['#2b3a55', '#1f1f1f', '#5a5a5a']) });
 
 let nid = 1;
 
@@ -340,7 +340,8 @@ export class NPC {
     // water: civilians drown slowly
     const gh = world.groundHeight(this.x, this.z, this.y);
     this.y = gh < WATER_Y ? WATER_Y - 0.9 : gh;
-    animateHuman(this.m, dt, this.speed, { aim, gun: !!this.weapon && aim, punch: this.punchAnim, handsUp: this.surrender > 0, twoHanded: this.weapon === 'smg' || this.weapon === 'shotgun' });
+    this.m.setWeapon(this.weapon);
+    animateHuman(this.m, dt, this.speed, { aim, gun: !!this.weapon && (aim || this.m.skinned), punch: this.punchAnim, handsUp: this.surrender > 0, twoHanded: !!(this.weapon && WEAPONS[this.weapon] && WEAPONS[this.weapon].twoHanded) });
     this.syncModel();
   }
 

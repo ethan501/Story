@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { pick } from './utils.js';
+import { Models, makeCharacter, Rig } from './models.js';
+import { makeGunModel } from './guns.js';
 
 function mergeIdx(geos) {
   let off = 0; const pos = [], nor = [], idx = [];
@@ -134,6 +136,9 @@ const L2 = {
 };
 
 export function createHuman(look = randomLook()) {
+  if (Models.ready && look.model !== false) {
+    try { return createSkinned(look); } catch (e) { console.warn('skinned character failed', e); }
+  }
   const root = new THREE.Group();
   const body = new THREE.Group(); // tilts when dead / leans when running
   root.add(body);
@@ -170,11 +175,98 @@ export function createHuman(look = randomLook()) {
   gun.position.y = 0.3; // sits in the right hand
   elbowR.add(gun);
   gun.visible = false;
-  return { root, body, torso, headPivot, armL, armR, legL, legR, kneeL, kneeR, elbowL, elbowR, gun, phase: Math.random() * 6, look };
+  const m = { root, body, torso, headPivot, armL, armR, legL, legR, kneeL, kneeR, elbowL, elbowR, gun, phase: Math.random() * 6, look };
+  m.setWeapon = (id) => {
+    if (m.weaponId === id) return;
+    m.weaponId = id;
+    if (m.gunModel) elbowR.remove(m.gunModel);
+    m.gunModel = id ? makeGunModel(id) : null;
+    if (m.gunModel) { m.gunModel.rotation.x = Math.PI / 2; m.gunModel.position.set(0, -0.31, 0.02); elbowR.add(m.gunModel); }
+    gun.geometry = G.gun;
+  };
+  return m;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Skinned characters (downloaded CC0 models). The procedural animation below drives invisible
+// pivot objects with the same names, and the rig turns those joint angles into bone rotations.
+const SKINS = ['#f3cfb0', '#e3b08a', '#c98f66', '#9a6545', '#6e452c', '#f8dcc4', '#b77b55'];
+const HAIRS = ['#1c1410', '#2e2018', '#5a3a22', '#9a7040', '#d6b57a', '#4a4a4a', '#7a2f1a', '#111111'];
+// which original materials are the shirt / trousers / jacket on each model
+export const OUTFITS = {
+  m_casual: { top: ['Purple'], bottom: ['LightBlue'], female: false },
+  m_casual2: { top: ['LightBrown'], bottom: ['LightBlue'], female: false },
+  m_suit: { top: ['Suit'], bottom: [], female: false },
+  m_swat: { top: [], bottom: [], female: false },
+  m_punk: { top: ['Black'], bottom: ['LightBlue'], female: false },
+  m_beach: { top: ['LightBrown'], bottom: ['Red_Dark'], female: false },
+  m_worker: { top: [], bottom: [], female: false },
+  f_casual: { top: ['White'], bottom: ['Orange'], female: true },
+  f_formal: { top: ['LimeGreen'], bottom: [], female: true },
+  f_punk: { top: [], bottom: ['Black'], female: true },
+  f_suit: { top: ['Black'], bottom: [], female: true },
+  f_adventurer: { top: ['LightGreen'], bottom: ['Brown_02'], female: true },
+};
+const CIV_M = ['m_casual', 'm_casual', 'm_casual2', 'm_casual2', 'm_suit', 'm_beach', 'm_worker', 'm_punk'];
+const CIV_F = ['f_casual', 'f_casual', 'f_formal', 'f_suit', 'f_adventurer', 'f_punk'];
+
+function outfitFor(look) {
+  if (look.outfit && Models.chars[look.outfit]) return look.outfit;
+  let key = look.longHair || look.skirt ? pick(CIV_F) : pick(CIV_M);
+  if (!Models.chars[key]) key = Object.keys(Models.chars)[0];
+  return key;
+}
+
+function createSkinned(look) {
+  const key = outfitFor(look);
+  const o = OUTFITS[key] || { top: [], bottom: [] };
+  const clothes = {};
+  const top = look.top || (look.outfit ? null : look.shirt), bottom = look.bottom || (look.outfit ? null : look.pants);
+  if (top) for (const n of o.top) clothes[n] = top;
+  if (bottom) for (const n of o.bottom) clothes[n] = bottom;
+  Object.assign(clothes, look.clothes || {});
+  const skin = look.skin && SKINS.includes(look.skin) ? look.skin : look.skin || pick(SKINS);
+  const ch = makeCharacter(key, { skin, hair: look.hair || pick(HAIRS), clothes });
+  const root = new THREE.Group();
+  const body = new THREE.Group();
+  root.add(body);
+  body.add(ch.root);
+  const rig = new Rig(root);
+  const P = () => new THREE.Object3D();
+  const m = {
+    root, body, rig, skinned: true, key,
+    torso: P(), headPivot: P(), armL: P(), armR: P(), legL: P(), legR: P(), kneeL: P(), kneeR: P(), elbowL: P(), elbowR: P(),
+    gun: { visible: false }, phase: Math.random() * 6, look,
+  };
+  m.setWeapon = (id) => {
+    if (m.weaponId === id) return;
+    m.weaponId = id;
+    if (m.gunModel && m.gunModel.parent) m.gunModel.parent.remove(m.gunModel);
+    m.gunModel = id ? makeGunModel(id) : null;
+    if (m.gunModel) { m.gunModel.visible = m.gun.visible; rig.holdInHand(m.gunModel); }
+  };
+  return m;
+}
+
+function driveRig(m) {
+  const r = (o, a) => o.rotation[a];
+  m.rig.apply({
+    legL: r(m.legL, 'x'), legR: r(m.legR, 'x'), kneeL: r(m.kneeL, 'x'), kneeR: r(m.kneeR, 'x'),
+    armL: r(m.armL, 'x'), armR: r(m.armR, 'x'), armLy: r(m.armL, 'y'), armRy: r(m.armR, 'y'),
+    armLz: r(m.armL, 'z'), armRz: r(m.armR, 'z'),
+    elbowL: r(m.elbowL, 'x'), elbowR: r(m.elbowR, 'x'),
+    twist: r(m.torso, 'y'), head: r(m.headPivot, 'x'),
+  });
+  if (m.gunModel) m.gunModel.visible = m.gun.visible;
 }
 
 // speed in m/s; state flags
 export function animateHuman(m, dt, speed, o = {}) {
+  animateJoints(m, dt, speed, o);
+  if (m.rig) driveRig(m);
+  else if (m.gunModel) { m.gunModel.visible = m.gun.visible; m.gun.visible = m.gun.visible && !m.gunModel; }
+}
+function animateJoints(m, dt, speed, o) {
   const k = Math.min(1, dt * 12);
   const set = (obj, ax, v) => { obj.rotation[ax] += (v - obj.rotation[ax]) * k; };
   if (o.dead) {
@@ -183,6 +275,7 @@ export function animateHuman(m, dt, speed, o = {}) {
     m.legL.rotation.x = 0.1; m.legR.rotation.x = -0.15; m.kneeL.rotation.x = 0.3; m.kneeR.rotation.x = 0.1;
     m.armL.rotation.z = 0.9; m.armR.rotation.z = -0.9; m.armL.rotation.x = m.armR.rotation.x = 0;
     m.elbowL.rotation.x = -0.4; m.elbowR.rotation.x = -0.2;
+    m.gun.visible = false;
     return;
   }
   m.body.rotation.x = 0;
@@ -225,6 +318,12 @@ export function animateHuman(m, dt, speed, o = {}) {
     if (o.twoHanded) { m.armL.rotation.x = -Math.PI / 2 + (o.aimPitch || 0); m.armL.rotation.y = -0.55; m.elbowL.rotation.x = -0.25; }
     else m.armL.rotation.y = 0;
   } else m.armL.rotation.y = 0;
+  // two-handed weapons are carried across the body when not aiming
+  if (o.gun && o.twoHanded && !o.aim && !o.handsUp && !o.swim && !(o.punch > 0)) {
+    const bob = Math.sin(m.phase) * 0.05 * amt;
+    m.armR.rotation.x = -0.4 + bob; m.elbowR.rotation.x = -1.25;
+    m.armL.rotation.x = -0.85 + bob; m.elbowL.rotation.x = -1.05; m.armL.rotation.y = -0.6;
+  }
   if (o.handsUp) { m.armL.rotation.x = m.armR.rotation.x = -Math.PI; m.elbowL.rotation.x = m.elbowR.rotation.x = -0.3; }
   m.gun.visible = !!o.gun;
   m.headPivot.rotation.x = o.headPitch || 0;

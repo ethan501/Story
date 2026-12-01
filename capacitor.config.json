@@ -1,0 +1,8 @@
+{
+  "appId": "com.solanoheat.game",
+  "appName": "Solano Heat",
+  "webDir": "www",
+  "backgroundColor": "#0b0e1a",
+  "android": { "allowMixedContent": false },
+  "ios": { "contentInset": "never" }
+}
