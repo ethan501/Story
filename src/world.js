@@ -41,7 +41,7 @@ export function blockIdx(v) {
 export const lanesFor = (i) => (AVENUES.has(i) ? [3.2, 7.2] : [2.2]);
 // Solano International: its own island south of the city, joined by a causeway.
 export const AIRPORT = { minX: -400, maxX: 400, minZ: 590, maxZ: 840 };
-export const CAUSEWAY = { minX: -10, maxX: 10, minZ: 505, maxZ: 595 };
+export const CAUSEWAY = { minX: -10, maxX: 10, minZ: 520, maxZ: 590 };
 const inRect = (r, x, z) => x >= r.minX && x <= r.maxX && z >= r.minZ && z <= r.maxZ;
 export function blockBounds(bx, bz) {
   return {
@@ -84,7 +84,7 @@ function rawTerrain(x, z) {
   if (x > -60 || z > -60 || x < -500 || z < -500) return 0;
   const w = smooth(-486, -430, x) * smooth(-486, -430, z) * (1 - smooth(-150, -84, x)) * (1 - smooth(-150, -84, z));
   if (w <= 0) return 0;
-  const h = bump(x, z, -285, -300, 44, 200) + bump(x, z, -390, -170, 16, 110) + bump(x, z, -165, -390, 14, 110);
+  const h = bump(x, z, -285, -300, 34, 230) + bump(x, z, -390, -170, 12, 130) + bump(x, z, -165, -390, 10, 130);
   return h * w;
 }
 // Intersections on the hills are levelled off (like San Francisco), so fast cars catch air.
@@ -93,10 +93,11 @@ export function terrainH(x, z) {
   if (h === 0) return 0;
   const nx = RC[nearestIdx(x)], nz = RC[nearestIdx(z)];
   const d = Math.max(Math.abs(x - nx), Math.abs(z - nz));
-  if (d > 14) return h;
+  if (d > 30) return h;
   const hn = rawTerrain(nx, nz);
-  const t = d < 9 ? 1 : 1 - (d - 9) / 5;
-  return h + (hn - h) * t;
+  // ease intersections towards level over 30m so roads crest smoothly instead of kinking
+  const t = d < 8 ? 1 : 0.5 + 0.5 * Math.cos(Math.PI * (d - 8) / 22);
+  return h + (hn - h) * t * 0.85;
 }
 
 // ---------------------------------------------------------------- freeway
@@ -111,7 +112,7 @@ export function fwyLateral(x, z) {
 }
 export function fwyDeckY(x, z) {
   const t = Math.abs(x) > Math.abs(z) ? Math.abs(z) : Math.abs(x); // distance from the middle of this side
-  return CURB + (FWY.top - CURB) * smooth(24, 120, t);
+  return CURB + 0.08 + (FWY.top - CURB - 0.08) * smooth(24, 120, t);
 }
 
 // Simple geometry accumulator: boxes, quads, triangles with UV + vertex colour.
@@ -212,7 +213,7 @@ class GeoBuilder {
     }
   }
   // Quad on the ground with custom UV mapping, tessellated only where the terrain isn't flat.
-  groundQuad(x0, x1, z0, z1, yOff, uvFn, color, step = 6) {
+  groundQuad(x0, x1, z0, z1, yOff, uvFn, color, step = 3) {
     const flat = terrainH(x0, z0) === 0 && terrainH(x1, z0) === 0 && terrainH(x0, z1) === 0 && terrainH(x1, z1) === 0 && terrainH((x0 + x1) / 2, (z0 + z1) / 2) === 0;
     const nx = flat ? 1 : Math.max(1, Math.ceil((x1 - x0) / step)), nz = flat ? 1 : Math.max(1, Math.ceil((z1 - z0) / step));
     const base = this.count;
@@ -233,9 +234,9 @@ class GeoBuilder {
   }
   // Raised slab (sidewalk) following the terrain: top surface + curb faces.
   terrainSlab(x0, x1, z0, z1, top, color) {
-    this.terrainPlane(x0, x1, z0, z1, top, color, 0, 4);
+    this.terrainPlane(x0, x1, z0, z1, top, color, 0, 3);
     const skirt = (ax, az, bx, bz) => {
-      const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / 4));
+      const n = terrainH(ax, az) === 0 && terrainH(bx, bz) === 0 && terrainH((ax + bx) / 2, (az + bz) / 2) === 0 ? 1 : Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / 3));
       for (let k = 0; k < n; k++) {
         const t0 = k / n, t1 = (k + 1) / n;
         const xa = ax + (bx - ax) * t0, za = az + (bz - az) * t0, xb = ax + (bx - ax) * t1, zb = az + (bz - az) * t1;
@@ -1423,7 +1424,7 @@ export class World {
     for (let i = 0; i <= N; i++) for (let j = 0; j <= N; j++) {
       const x = RC[i], z = RC[j], hw = roadW(i) / 2, hd = roadW(j) / 2;
       inter.groundQuad(x - hw, x + hw, z - hd, z + hd, 0.012, (px, pz) => [px / 8, pz / 8], white);
-      const stripe = (x0, x1, z0, z1) => paint.groundQuad(x0, x1, z0, z1, 0.03, () => [0.01, 0.01], wc, 8);
+      const stripe = (x0, x1, z0, z1) => paint.groundQuad(x0, x1, z0, z1, 0.03, () => [0.01, 0.01], wc, 1.5);
       // crosswalks across the vertical road (north / south of the box)
       for (const sz of [-1, 1]) {
         if ((sz < 0 && j === 0) || (sz > 0 && j === N)) continue;
@@ -1545,15 +1546,16 @@ export class World {
     walk.box(A.minX, A.maxX, -4, CURB, A.minZ, A.maxZ, C('#8fa070'), null);
     grass.plane(A.minX, A.maxX, A.minZ, A.maxZ, CURB + 0.005, C('#ffffff'), 8);
     walk.box(CW.minX, CW.maxX, -4, CURB, CW.minZ, CW.maxZ, C('#9a958c'), null);
-    plain.box(CW.minX + 1, CW.maxX - 1, CURB, CURB + 0.01, CW.minZ, CW.maxZ, C('#36373b'));
-    for (let z = CW.minZ; z < CW.maxZ; z += 6) plain.box(-0.1, 0.1, CURB + 0.01, CURB + 0.02, z, z + 3, C('#e8c547'));
+    // asphalt from the freeway's sea-side edge, across the coastal strip and the causeway, onto the airport road
+    plain.box(CW.minX + 1, CW.maxX - 1, CURB, CURB + 0.06, FWY.D + FWY.half - 0.2, A.minZ + 2, C('#36373b'));
+    for (let z = FWY.D + FWY.half + 2; z < A.minZ; z += 6) plain.box(-0.1, 0.1, CURB + 0.06, CURB + 0.075, z, z + 3, C('#e8c547'));
     for (const sx of [CW.minX, CW.maxX - 0.4]) {
       plain.box(sx, sx + 0.4, CURB, CURB + 1.0, CW.minZ, CW.maxZ, C('#d6d1c6'));
-      this.addCollider({ minX: sx, maxX: sx + 0.4, minZ: CW.minZ + 12, maxZ: CW.maxZ, maxY: 1.2, type: 'barrier' });
+      this.addCollider({ minX: sx, maxX: sx + 0.4, minZ: CW.minZ, maxZ: CW.maxZ, maxY: 1.2, type: 'barrier' });
     }
     // landside road, parking, terminal
     const asphalt = C('#37383c'), concrete = C('#a6a49c');
-    plain.box(-280, 12, CURB, CURB + 0.01, 590, 600, asphalt);
+    plain.box(-280, 12, CURB, CURB + 0.04, 590, 600, asphalt);
     walk.plane(20, 130, 590, 622, CURB + 0.01, C('#6e6e72'));
     for (let x = 25; x < 128; x += 5.5) for (const z of [600, 614]) { plain.box(x - 0.05, x + 0.05, CURB + 0.01, CURB + 0.02, z - 3, z + 3, C('#eee')); if (Math.random() < 0.6) this.parkedSpots.push({ x: x + 2.7, z, h: z < 607 ? Math.PI : 0 }); }
     gls.box(-260, -40, CURB, 15, 602, 622, C('#7fa3c0'), { su: 18, sv: 22, ou: 0, ov: 0 });
