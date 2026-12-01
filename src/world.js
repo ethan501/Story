@@ -264,6 +264,9 @@ class GeoBuilder {
 }
 
 const C = (hex) => new THREE.Color(hex);
+// Pull flat overlays (roads, paint, runway) towards the camera in the depth buffer so they
+// never flicker against the ground underneath at grazing angles.
+function decal(mat, level = 1) { mat.polygonOffset = true; mat.polygonOffsetFactor = -level; mat.polygonOffsetUnits = -level * 2; return mat; }
 
 export class World {
   constructor(scene, quality = 'high') {
@@ -1449,11 +1452,12 @@ export class World {
     const asphalt = makeAsphaltTexture();
     const interMat = new THREE.MeshStandardMaterial({ map: asphalt, roughness: 0.88 });
     this.roadMats = [streetMat, aveMat, interMat];
+    for (const m of this.roadMats) decal(m, 1);
     this.roadMat = streetMat;
     addMesh(streets, streetMat, false, true);
     addMesh(aves, aveMat, false, true);
     addMesh(inter, interMat, false, true);
-    addMesh(paint, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7 }), false, true);
+    addMesh(paint, decal(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7 }), 3), false, true);
     addMesh(median, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 }), false, true);
     // plain asphalt base under everything (covers seams), slightly lower
     const baseTex = makeAsphaltTexture(); baseTex.repeat.set(130, 130);
@@ -1556,7 +1560,7 @@ export class World {
     // landside road, parking, terminal
     const asphalt = C('#37383c'), concrete = C('#a6a49c');
     plain.box(-280, 12, CURB, CURB + 0.04, 590, 600, asphalt);
-    walk.plane(20, 130, 590, 622, CURB + 0.01, C('#6e6e72'));
+    walk.plane(20, 130, 590, 622, CURB + 0.05, C('#6e6e72'));
     for (let x = 25; x < 128; x += 5.5) for (const z of [600, 614]) { plain.box(x - 0.05, x + 0.05, CURB + 0.01, CURB + 0.02, z - 3, z + 3, C('#eee')); if (Math.random() < 0.6) this.parkedSpots.push({ x: x + 2.7, z, h: z < 607 ? Math.PI : 0 }); }
     gls.box(-260, -40, CURB, 15, 602, 622, C('#7fa3c0'), { su: 18, sv: 22, ou: 0, ov: 0 });
     plain.box(-266, -34, 15, 16.2, 597, 627, C('#e8e8ea'));
@@ -1566,10 +1570,10 @@ export class World {
     // jet bridges
     for (const x of [-220, -160, -100]) { plain.box(x - 1.5, x + 1.5, 4, 7, 622, 636, C('#c8c8cc')); this.addCollider({ minX: x - 1.5, maxX: x + 1.5, minZ: 622, maxZ: 636, minY: 3.6, maxY: 7.2, type: 'building' }); }
     // apron, taxiway, runway
-    walk.plane(-300, 130, 626, 682, CURB + 0.01, concrete);
-    plain.box(-370, 370, CURB, CURB + 0.012, 684, 698, asphalt);
-    for (let x = -370; x < 370; x += 10) plain.box(x, x + 6, CURB + 0.012, CURB + 0.02, 690.8, 691.2, C('#e8c547'));
-    for (const x of [-300, 0, 300]) { plain.box(x - 7, x + 7, CURB, CURB + 0.012, 698, 706, asphalt); }
+    walk.plane(-300, 130, 626, 682, CURB + 0.05, concrete);
+    plain.box(-370, 370, CURB, CURB + 0.06, 684, 698, asphalt);
+    for (let x = -370; x < 370; x += 10) plain.box(x, x + 6, CURB + 0.06, CURB + 0.075, 690.8, 691.2, C('#e8c547'));
+    for (const x of [-300, 0, 300]) { plain.box(x - 7, x + 7, CURB, CURB + 0.06, 698, 706, asphalt); }
     this.runway = { minX: -370, maxX: 370, minZ: 705, maxZ: 735 };
     // helipad
     plain.box(-345, -305, CURB, CURB + 0.3, 622, 662, C('#5a5a5e'));
@@ -1604,14 +1608,15 @@ export class World {
       const geo = new THREE.PlaneGeometry(R.maxZ - R.minZ, R.maxX - R.minX);
       geo.rotateX(-Math.PI / 2); geo.rotateY(Math.PI / 2);
       const m = new THREE.Mesh(geo, this.runwayMat = new THREE.MeshStandardMaterial({ map: t, roughness: 0.85 }));
-      m.position.set((R.minX + R.maxX) / 2, CURB + 0.02, (R.minZ + R.maxZ) / 2); m.receiveShadow = true;
+      m.position.set((R.minX + R.maxX) / 2, CURB + 0.07, (R.minZ + R.maxZ) / 2); m.receiveShadow = true;
+      decal(this.runwayMat, 2);
       scene.add(m);
       // threshold piano keys
       const keys = new THREE.MeshStandardMaterial({ color: '#ececec', roughness: 0.7 });
       for (const ex of [R.minX + 6, R.maxX - 18]) for (let k = 0; k < 8; k++) {
         const kz = R.minZ + 3 + k * 3.2;
         const km = new THREE.Mesh(new THREE.PlaneGeometry(12, 1.6).rotateX(-Math.PI / 2), keys);
-        km.position.set(ex + 6, CURB + 0.03, kz); scene.add(km);
+        km.position.set(ex + 6, CURB + 0.09, kz); scene.add(km);
       }
       const L = this.airLights;
       this.airLightMat = new THREE.MeshBasicMaterial({ color: '#ffffff' });

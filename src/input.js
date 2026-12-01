@@ -61,6 +61,7 @@ export class Input {
   fire() { return this.mouse[0] || this.virtual.has('Fire'); }
   fireHit() { return this.clicked[0] || this.virtualPressed.has('Fire'); }
   aim() { return this.mouse[2] || this.virtual.has('Aim'); }
+  aimHit() { return this.clicked[2] || this.virtualPressed.has('Aim'); }
   vpress(code) { this.virtual.add(code); this.virtualPressed.add(code); }
   vrelease(code) { this.virtual.delete(code); }
   endFrame() {

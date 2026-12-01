@@ -1,4 +1,6 @@
+import * as THREE from 'three';
 import { formatMoney, formatTime, clamp } from './utils.js';
+const _v3 = new THREE.Vector3();
 import { WEAPONS } from './weapons.js';
 import { roadCoord, N, nearestIdx } from './world.js';
 
@@ -112,15 +114,36 @@ export class HUD {
     for (let i = 1; i <= 5; i++) s += `<span class="star ${i <= lvl ? (flashing ? 'on dim' : 'on') : ''}">★</span>`;
     $('stars').innerHTML = s;
     // crosshair
-    const showX = !p.vehicle ? (!w.melee && !p.swimming) : p.aiming;
-    $('crosshair').style.display = showX && !p.dead ? 'block' : 'none';
-    $('crosshair').classList.toggle('aim', p.aiming);
+    const armed = p.vehicle && p.vehicle.isAircraft && p.vehicle.spec.guns && !p.vehicle.dead;
+    const showX = armed || (!p.vehicle ? (!w.melee && !p.swimming) : p.aiming);
+    const xh = $('crosshair');
+    xh.style.display = showX && !p.dead ? 'block' : 'none';
+    xh.classList.toggle('aim', p.aiming);
+    xh.classList.toggle('air', !!armed);
+    const lockEl = $('lock');
+    if (armed) {
+      // gunsight follows the aircraft's nose
+      const v = p.vehicle, [fx, fy, fz] = v.forward();
+      _v3.set(v.x + fx * 300, v.y + fy * 300, v.z + fz * 300).project(g.camera);
+      xh.style.left = ((_v3.x + 1) / 2) * 100 + '%'; xh.style.top = ((1 - _v3.y) / 2) * 100 + '%';
+      this.lockT = (this.lockT || 0) - dt;
+      if (this.lockT <= 0) { this.lockT = 0.15; this.lockTarget = v.findLock(); }
+      const t = this.lockTarget;
+      if (t && !t.dead && !t.removed) {
+        _v3.set(t.x, (t.y || 0) + 1.5, t.z).project(g.camera);
+        lockEl.style.display = _v3.z < 1 ? 'block' : 'none';
+        lockEl.style.left = ((_v3.x + 1) / 2) * 100 + '%'; lockEl.style.top = ((1 - _v3.y) / 2) * 100 + '%';
+      } else lockEl.style.display = 'none';
+    } else {
+      xh.style.left = '50%'; xh.style.top = '50%';
+      lockEl.style.display = 'none';
+    }
     // speedo
     const sp = $('speedo');
     if (p.vehicle && p.vehicle.isAircraft) {
       const v = p.vehicle;
       sp.style.display = 'block';
-      const thr = v.spec.kind === 'heli' ? '' : `<div class="fl">THR ${Math.round(v.thr * 100)}%</div>`;
+      const thr = (v.spec.kind === 'heli' ? '' : `<div class="fl">THR ${Math.round(v.thr * 100)}%</div>`) + (v.spec.missiles ? `<div class="fl">MSL ${v.missileAmmo}</div>` : '');
       sp.innerHTML = `${Math.round(Math.hypot(v.vx, v.vy, v.vz) * 3.6)}<small> km/h</small><div class="fl">ALT ${Math.max(0, Math.round(v.altitude))} m</div>${thr}<div class="vhp"><div style="width:${clamp(v.health / v.maxHealth, 0, 1) * 100}%"></div></div>`;
     } else if (p.vehicle) {
       sp.style.display = 'block';

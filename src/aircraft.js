@@ -1,13 +1,14 @@
 import * as THREE from 'three';
 import { clamp, angleDiff } from './utils.js';
 import { WATER_Y } from './world.js';
+import { traceShot } from './weapons.js';
 
 // Arcade flight models for the airport's planes and helicopter.
 export const AIR_SPECS = {
   skylark: { name: 'Skylark', kind: 'plane', len: 8.2, wid: 11, hgt: 2.6, mass: 1100, thrust: 15, drag: 0.0036, stall: 21, rotate: 25, pitchRate: 0.7, rollRate: 1.9, health: 700, seat: [0, 0.35, 1.0], color: '#f4f4f4', trim: '#d4141e' },
-  vortex: { name: 'Vortex Jet', kind: 'plane', len: 13, wid: 9, hgt: 3.4, mass: 9000, thrust: 44, drag: 0.0017, stall: 40, rotate: 50, pitchRate: 1.1, rollRate: 3.2, health: 1000, seat: [0, 0.65, 2.4], color: '#4a525c', trim: '#ff7a1a' },
+  vortex: { name: 'Vortex Jet', kind: 'plane', len: 13, wid: 9, hgt: 3.4, mass: 9000, thrust: 44, drag: 0.0017, stall: 40, rotate: 50, pitchRate: 1.1, rollRate: 3.2, health: 1000, seat: [0, 0.65, 2.4], color: '#4a525c', trim: '#ff7a1a', guns: [[-1.1, 1.3, 2.8], [1.1, 1.3, 2.8]], missiles: [[-3.4, 1.15, -2.5], [3.4, 1.15, -2.5]], missileAmmo: 16 },
   albatross: { name: 'Albatross Cargo', kind: 'plane', len: 30, wid: 34, hgt: 9, mass: 40000, thrust: 17, drag: 0.0012, stall: 46, rotate: 58, pitchRate: 0.38, rollRate: 0.8, health: 3200, seat: [0.6, 1.6, 12.5], color: '#f2f2f2', trim: '#1d4f9a' },
-  hornet: { name: 'Hornet Heli', kind: 'heli', len: 11, wid: 2.4, hgt: 3.3, mass: 2500, health: 900, seat: [0.45, -0.1, 1.5], color: '#1f2a44', trim: '#ffd23d' },
+  hornet: { name: 'Hornet Heli', kind: 'heli', len: 11, wid: 2.4, hgt: 3.3, mass: 2500, health: 900, seat: [0.45, -0.1, 1.5], color: '#1f2a44', trim: '#ffd23d', guns: [[0, 0.75, 2.4]], missiles: [[-1.3, 1.0, 0.2], [1.3, 1.0, 0.2]], missileAmmo: 12 },
 };
 
 const physical = (color) => new THREE.MeshPhysicalMaterial({ color, metalness: 0.5, roughness: 0.3, clearcoat: 1, clearcoatRoughness: 0.08 });
@@ -143,6 +144,7 @@ export class Aircraft {
     this.sinking = 0; this.airTime = 0; this.radius = Math.max(this.spec.len, this.spec.wid) / 2;
     this.rotorSpin = 0; this.burnTimer = -1;
     this.seat = this.spec.seat;
+    this.missileAmmo = this.spec.missileAmmo;
     this.parts.tails = [];
     this.syncModel(0);
   }
@@ -192,6 +194,7 @@ export class Aircraft {
       this.syncModel(dt);
       return;
     }
+    if (this.spec.missiles && this.missileAmmo < this.spec.missileAmmo) { this.rearm = (this.rearm || 0) + dt; if (this.rearm > 6) { this.rearm = 0; this.missileAmmo++; } }
     if (this.spec.kind === 'heli') this.updateHeli(dt, c, ground, onGround);
     else this.updatePlane(dt, c, ground, onGround);
     // hit buildings / terrain hard -> crash
@@ -289,6 +292,71 @@ export class Aircraft {
     for (const sp of p.spinners) sp.rotation.z += spinRate * dt * (this.driver || this.thr > 0 ? 1 : 0);
     if (p.rotor) { p.rotor.rotation.y += spinRate * dt * (this.driver ? 1 : 0.15); p.tailRotor.rotation.x += spinRate * dt * 2; }
     if (p.burner) { p.burner.visible = !this.dead && this.thr > 0.05; p.burner.scale.set(1, 1, 0.3 + this.thr * 0.9); }
+  }
+  // ----- weapons (jet + helicopter) -----
+  forward() {
+    const cp = Math.cos(this.pitch);
+    return [Math.sin(this.h) * cp, Math.sin(this.pitch), Math.cos(this.h) * cp];
+  }
+  local(p) {
+    // local offset -> world (yaw + pitch)
+    const [lx, ly, lz] = p, ch = Math.cos(this.h), sh = Math.sin(this.h), cp = Math.cos(this.pitch), sp = Math.sin(this.pitch);
+    const y2 = ly * cp + lz * sp, z2 = -ly * sp + lz * cp;
+    return [this.x + lx * ch + z2 * sh, this.y + y2, this.z - lx * sh + z2 * ch];
+  }
+  findLock() {
+    const g = this.game, [fx, fy, fz] = this.forward();
+    let best = null, bestScore = Infinity;
+    const consider = (t, tx, ty, tz) => {
+      const dx = tx - this.x, dy = ty - this.y, dz = tz - this.z, d = Math.hypot(dx, dy, dz);
+      if (d < 15 || d > 750) return;
+      const cos = (dx * fx + dy * fy + dz * fz) / d;
+      if (cos < 0.94) return; // ~20 degree cone
+      const score = d * (2 - cos);
+      if (score < bestScore) { bestScore = score; best = t; }
+    };
+    for (const v of g.vehicles) if (v !== this && !v.dead && !v.removed) consider(v, v.x, v.y + 1, v.z);
+    const h = g.police.heli; if (h && !h.dead) consider(h, h.x, h.y, h.z);
+    return best;
+  }
+  fireGuns() {
+    const g = this.game;
+    if ((this.gunT || 0) > g.time || !this.spec.guns) return;
+    this.gunT = g.time + 0.07;
+    const [fx, fy, fz] = this.forward();
+    const mz = this.gunSide = !this.gunSide;
+    const muzzle = this.spec.guns[this.spec.guns.length > 1 && mz ? 1 : 0];
+    const [ox, oy, oz] = this.local(muzzle);
+    const s = 0.012;
+    const dx = fx + (Math.random() - 0.5) * s, dy = fy + (Math.random() - 0.5) * s, dz = fz + (Math.random() - 0.5) * s;
+    const l = Math.hypot(dx, dy, dz);
+    const hit = traceShot(g, ox, oy, oz, dx / l, dy / l, dz / l, 450, this);
+    g.effects.tracer(ox, oy, oz, hit.x, hit.y, hit.z, [1, 0.8, 0.35]);
+    g.effects.flash(ox, oy, oz);
+    g.audio.gunshot('smg', null);
+    g.camShake(0.03);
+    if (hit.type === 'npc') hit.n.damage(26, 'player', ox, oz, 'smg');
+    else if (hit.type === 'vehicle') { hit.v.lastAttacker = 'player'; hit.v.damage(45, 'player'); g.effects.sparks(hit.x, hit.y, hit.z, 3); if (hit.v.type === 'police') g.police.crime('copcar', hit.v.x, hit.v.z); }
+    else if (hit.type === 'heli') hit.heli.damage(40);
+    else if (hit.type === 'world') g.effects.impact(hit.x, hit.y, hit.z);
+    g.noise(hit.x, hit.z, 60, 'shot');
+    g.police.crime('shoot', this.x, this.z);
+  }
+  fireMissile() {
+    const g = this.game;
+    if (!this.spec.missiles) return false;
+    if (this.missileAmmo == null) this.missileAmmo = this.spec.missileAmmo;
+    if (this.missileAmmo <= 0 || (this.msT || 0) > g.time) { if (this.missileAmmo <= 0) g.audio.click(); return false; }
+    this.msT = g.time + 0.55;
+    this.missileAmmo--;
+    this.msSide = !this.msSide;
+    const [ox, oy, oz] = this.local(this.spec.missiles[this.msSide ? 1 : 0]);
+    const [fx, fy, fz] = this.forward();
+    const target = this.findLock();
+    g.projectiles.rocket(ox + fx * 2, oy + fy * 2, oz + fz * 2, fx, fy, fz, 'player', { speed: Math.max(90, this.v + 80), target, life: 6, ignore: this, scale: 1.6 });
+    g.audio.gunshot('rpg', null);
+    g.police.crime('shoot', this.x, this.z);
+    return true;
   }
   collideStatic() { return 0; }
   remove() { this.game.scene.remove(this.model); this.removed = true; }

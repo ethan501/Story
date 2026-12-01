@@ -196,6 +196,11 @@ export class Player {
       else { v.ctl.pitch = -input.axisY(); v.ctl.roll = input.axisX(); v.ctl.throttle = up - down; }
       if (input.hit('KeyR')) g.audio.nextStation();
       if (input.hit('KeyF')) { this.exitVehicle(); return; }
+      // weapons: fire = machine gun, aim / right click / Ctrl = missile
+      if (v.spec.guns && !v.dead) {
+        if (input.fire()) v.fireGuns();
+        if (input.aimHit() || input.hit('ControlLeft') || input.hit('KeyX')) v.fireMissile();
+      }
       this.x = v.x; this.z = v.z; this.y = v.y;
       this.speed = v.speed;
       return;

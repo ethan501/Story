@@ -45,7 +45,7 @@ export class Game {
     container.prepend(renderer.domElement);
 
     const scene = this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.4, 2600);
+    this.camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.6, 2600);
     scene.fog = new THREE.Fog('#a9d0f5', high ? 260 : 160, high ? 950 : 600);
     this.hemi = new THREE.HemisphereLight('#cfe6ff', '#5a5040', 0.9);
     scene.add(this.hemi);

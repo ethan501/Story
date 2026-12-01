@@ -183,3 +183,9 @@ canvas#game { position: absolute; inset: 0; width: 100%; height: 100%; display: 
 }
 
 #speedo .fl { font-size: 15px; font-style: normal; font-weight: 700; opacity: 0.9; }
+
+#crosshair.air { width: 34px; height: 34px; border: 2px solid rgba(120,255,160,0.9); border-radius: 50%; }
+#crosshair.air::before { left: 15px; top: 8px; height: 14px; background: rgba(120,255,160,0.9); }
+#crosshair.air::after { top: 15px; left: 8px; width: 14px; background: rgba(120,255,160,0.9); }
+#lock { display: none; position: absolute; width: 44px; height: 44px; transform: translate(-50%, -50%); border: 2px solid #ff4040; box-shadow: 0 0 8px #ff4040; }
+#lock::after { content: 'LOCK'; position: absolute; top: 46px; left: 50%; transform: translateX(-50%); font: 700 11px sans-serif; color: #ff6060; }

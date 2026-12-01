@@ -62,12 +62,14 @@ export class Projectiles {
     this.nadeGeo = new THREE.SphereGeometry(0.12, 8, 6);
     this.nadeMat = new THREE.MeshLambertMaterial({ color: '#3d4a2a' });
   }
-  rocket(x, y, z, dx, dy, dz, owner) {
+  rocket(x, y, z, dx, dy, dz, owner, opts = {}) {
     const m = new THREE.Mesh(this.rocketGeo, this.rocketMat);
     m.position.set(x, y, z);
     m.lookAt(x + dx, y + dy, z + dz);
+    if (opts.scale) m.scale.setScalar(opts.scale);
     this.game.scene.add(m);
-    this.list.push({ kind: 'rocket', m, x, y, z, vx: dx * 70, vy: dy * 70, vz: dz * 70, life: 5, owner });
+    const sp = opts.speed || 70;
+    this.list.push({ kind: 'rocket', m, x, y, z, vx: dx * sp, vy: dy * sp, vz: dz * sp, life: opts.life || 5, owner, target: opts.target || null, ignore: opts.ignore || null });
   }
   grenade(x, y, z, vx, vy, vz, owner) {
     const m = new THREE.Mesh(this.nadeGeo, this.nadeMat);
@@ -82,10 +84,21 @@ export class Projectiles {
       p.life -= dt;
       let boom = p.life <= 0;
       if (p.kind === 'rocket') {
-        const sp = Math.hypot(p.vx, p.vy, p.vz);
+        let sp = Math.hypot(p.vx, p.vy, p.vz);
+        // homing missiles steer towards their locked target
+        const T = p.target;
+        if (T && !T.dead && !T.removed) {
+          const ty = (T.y || 0) + (T.spec ? T.spec.hgt * 0.5 : 0);
+          let wx = T.x - p.x, wy = ty - p.y, wz = T.z - p.z; const wl = Math.hypot(wx, wy, wz) || 1;
+          wx /= wl; wy /= wl; wz /= wl;
+          const k = Math.min(1, dt * 3.2);
+          p.vx += (wx * sp - p.vx) * k; p.vy += (wy * sp - p.vy) * k; p.vz += (wz * sp - p.vz) * k;
+          sp = Math.hypot(p.vx, p.vy, p.vz);
+          p.m.lookAt(p.x + p.vx, p.y + p.vy, p.z + p.vz);
+        }
         const dx = p.vx / sp, dy = p.vy / sp, dz = p.vz / sp;
         const step = sp * dt;
-        const hit = traceShot(g, p.x, p.y, p.z, dx, dy, dz, step, p.owner === 'player' && g.player.vehicle ? g.player.vehicle : null);
+        const hit = traceShot(g, p.x, p.y, p.z, dx, dy, dz, step, p.ignore || (p.owner === 'player' && g.player.vehicle ? g.player.vehicle : null));
         if (hit.type !== 'none') { p.x = hit.x - dx * 0.3; p.y = hit.y - dy * 0.3; p.z = hit.z - dz * 0.3; boom = true; }
         else { p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt; }
         g.effects.smoke(p.x, p.y, p.z, 0.3);
