@@ -137,6 +137,18 @@ export class Player {
     } else if (v.type === 'police') {
       g.police.crime('stealcop', v.x, v.z);
     }
+    if (v.corpse && !v.corpse.removed) {
+      // drag the dead driver out onto the street
+      const c = v.corpse;
+      v.corpse = null;
+      if (c.m.root.parent) c.m.root.parent.remove(c.m.root);
+      g.scene.add(c.m.root);
+      const lx = Math.cos(v.h), lz = -Math.sin(v.h);
+      c.x = v.x + lx * (v.spec.wid / 2 + 0.8); c.z = v.z + lz * (v.spec.wid / 2 + 0.8);
+      c.y = g.world.groundHeight(c.x, c.z, v.y); c.h = v.h; c.vehicle = null;
+      c.m.body.rotation.z = 0;
+      c.syncModel();
+    }
     this.vehicle = v; v.driver = 'player';
     if (v.ai) { v.ai = null; }
     const s = v.spec;
@@ -404,7 +416,8 @@ export class Player {
     let best = null, bestAng = cone;
     for (const n of g.npcs) {
       if (n.dead || n.removed) continue;
-      const tx = n.vehicle ? n.vehicle.x : n.x, tz = n.vehicle ? n.vehicle.z : n.z, ty = (n.vehicle ? n.vehicle.y : n.y) + 1.15;
+      let tx = n.x, tz = n.z, ty = n.y + 1.15;
+      if (n.vehicle) { const q = n.m.root.getWorldPosition(this._tmpV || (this._tmpV = new THREE.Vector3())); tx = q.x; ty = q.y + 1.25; tz = q.z; }
       const dx = tx - sx, dy = ty - sy, dz = tz - sz;
       const d = Math.hypot(dx, dy, dz);
       if (d > 60 || d < 0.5) continue;

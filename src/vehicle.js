@@ -575,6 +575,8 @@ export class Vehicle {
     for (const m of this.parts.paintMeshes) m.material = M.burnt;
     this.vy = 7; this.y += 0.1; this.spin += rand(-2, 2);
     this.game.explosion(this.x, this.y + 0.8, this.z, 8, 220, this.lastAttacker || null, this);
+    // nobody walks away from that
+    if (this.driver && this.driver.npc && !this.driver.dead) this.driver.damage(9999, this.lastAttacker || null, this.x, this.z, 'explosion');
   }
 
   syncModel(dt) {
@@ -707,7 +709,7 @@ export function collideVehicles(list, game) {
               if (A.driver === 'player' || B.driver === 'player') {
                 const other = A.driver === 'player' ? B : A;
                 other.lastAttacker = 'player';
-                if (other.ai && other.ai.onRammed) other.ai.onRammed(imp);
+                if (other.ai && other.ai.onRammed) other.ai.onRammed(imp, true);
                 if (other.type === 'police' && imp > 6) game.police.crime('copcar', other.x, other.z);
               }
               if (A.ai && A.ai.onRammed && B.driver !== 'player') A.ai.onRammed(imp * 0.3);

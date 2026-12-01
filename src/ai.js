@@ -9,6 +9,11 @@ class DriverBase {
     this.stuckT = 0; this.reverseT = 0; this.reverseSteer = 0;
     this.ignoreT = 0; this.blockedT = 0;
   }
+  // driver was shot: foot slips off the pedal, the car drifts and rolls to a stop
+  coast(dt) {
+    this.coastT = (this.coastT || 0) + dt;
+    if (this.coastT > 2.5) { this.v.ctl.throttle = 0; this.v.ctl.handbrake = Math.min(0.4, (this.coastT - 2.5) * 0.1); }
+  }
   steerTo(tx, tz) {
     const v = this.v;
     const want = Math.atan2(tx - v.x, tz - v.z);
@@ -109,11 +114,15 @@ export class TrafficAI extends DriverBase {
       this.game.npcs.exitVehicle(this.v.driver, true);
     }
   }
-  onRammed(imp) {
-    if (imp > 5) this.onAttacked();
+  onRammed(imp, byPlayer) {
+    const d = this.v.driver;
+    // a rare hothead takes it personally and comes after you
+    if (byPlayer && imp > 2.5 && d && d.npc && d.temper === 'hothead' && !this.v.isPolice) { startRoadRage(this.game, this.v); return; }
+    if (imp > 5 || (byPlayer && imp > 2.5)) this.panic = 12; // everyone else floors it and gets away
   }
   update(dt) {
     const v = this.v;
+    if (this.deadDriver) { this.coast(dt); return; }
     if (!v.driver || v.dead) { v.ctl.throttle = 0; v.ctl.steer = 0; v.ctl.handbrake = v.dead ? 1 : 0.5; return; }
     this.panic = Math.max(0, this.panic - dt);
     const world = this.game.world;
@@ -176,6 +185,23 @@ export class TrafficAI extends DriverBase {
   }
 }
 
+// Road rage: chase and ram the player for a while, get out and fight if they're on foot nearby.
+const RAGE_LINES = ['You hit my car?! You\'re DEAD!', 'Oh, you\'re gonna pay for that!', 'Come back here, maniac!', 'I just got this car detailed!'];
+export function startRoadRage(game, v) {
+  const p = game.player;
+  const ai = new NavAI(game, v, {
+    mode: 'chase', ram: true, speedF: 0.95,
+    target: () => (p.vehicle ? { x: p.vehicle.x, z: p.vehicle.z, vx: p.vehicle.vx, vz: p.vehicle.vz, veh: true } : { x: p.x, z: p.z }),
+  });
+  ai.rage = 40;
+  ai.kind = 'rage';
+  v.roadRage = true;
+  game.audio && game.audio.horn(v);
+  game.hud.subtitle(RAGE_LINES[Math.floor(Math.random() * RAGE_LINES.length)], 2.5, 'Angry driver');
+  game.hud.help('That driver is <b>out for revenge</b>. Lose them, or deal with them.', 3);
+  return ai;
+}
+
 // Grid-navigating driver. mode: 'chase' | 'flee' | 'goto'
 export class NavAI extends DriverBase {
   constructor(game, v, opts) {
@@ -234,7 +260,23 @@ export class NavAI extends DriverBase {
   }
   update(dt) {
     const v = this.v, game = this.game;
+    if (this.deadDriver) { this.coast(dt); return; } // nobody at the wheel
     if (!v.driver || v.dead || this.frozen) { v.ctl.throttle = 0; v.ctl.steer = 0; v.ctl.handbrake = 1; return; }
+    if (this.rage != null) {
+      const p = game.player;
+      this.rage -= dt;
+      const px = p.vehicle ? p.vehicle.x : p.x, pz = p.vehicle ? p.vehicle.z : p.z;
+      const d = Math.hypot(px - v.x, pz - v.z);
+      // you got out: they get out too and come at you with their fists
+      if (!p.vehicle && !p.dead && d < 9 && v.speed < 4 && v.driver && v.driver.npc) {
+        const n = v.driver;
+        game.npcs.exitVehicle(n, false);
+        n.state = 'attack'; n.target = p; n.temper = 'hothead'; n.brawler = true;
+        game.hud.subtitle('Get over here!', 1.8, 'Angry driver');
+        return;
+      }
+      if (this.rage <= 0 || d > 220 || p.dead) { this.rage = null; this.mode = 'flee'; this.ram = false; this.speedF = 0.75; v.roadRage = false; }
+    }
     const tgt = this.getTarget();
     if (!tgt) { v.ctl.throttle = 0; v.ctl.handbrake = 1; return; }
     const dx = tgt.x - v.x, dz = tgt.z - v.z;

@@ -10,11 +10,11 @@ const CRIMES = {
   assault: { heat: 6, needCop: true, radius: 35 },
   kill: { heat: 30, needCop: false },
   runover: { heat: 14, needCop: false },
-  hurtcop: { heat: 30, needCop: false },
-  killcop: { heat: 70, needCop: false },
+  hurtcop: { cop: true, heat: 30, needCop: false },
+  killcop: { cop: true, heat: 70, needCop: false },
   carjack: { heat: 12, needCop: true, radius: 40 },
-  copcar: { heat: 25, needCop: false },
-  stealcop: { heat: 30, needCop: false },
+  copcar: { cop: true, heat: 25, needCop: false },
+  stealcop: { cop: true, heat: 30, needCop: false },
   property: { heat: 4, needCop: true, radius: 30 },
   explode: { heat: 25, needCop: false },
 };
@@ -180,7 +180,22 @@ export class Police {
     const c = CRIMES[type];
     if (!c) return;
     if (this.game.noPolice) return;
-    if (c.needCop && this.level === 0 && !this.copNear(x, z, c.radius)) return;
+    // Not wanted yet and no cop around: only a witness phoning it in brings the police.
+    // Crimes against the police themselves are always seen.
+    if (this.level === 0 && !c.cop && !this.copNear(x, z, c.radius || 40)) {
+      this.game.npcs.callWitness(type, x, z, c.heat);
+      return;
+    }
+    this.addHeat(c, x, z);
+  }
+  // a witness got through to dispatch
+  report(type, x, z) {
+    const c = CRIMES[type];
+    if (!c || this.game.noPolice) return;
+    this.addHeat(c, x, z);
+    if (this.level === 0 && c.heat >= 6) this.setLevel(1);
+  }
+  addHeat(c, x, z) {
     this.heat += c.heat;
     let l = 0;
     for (let i = 1; i <= 5; i++) if (this.heat >= THRESH[i]) l = i;

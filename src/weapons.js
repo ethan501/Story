@@ -13,6 +13,7 @@ export const WEAPONS = {
 };
 export const WEAPON_ORDER = ['fist', 'pistol', 'smg', 'shotgun', 'rifle', 'rpg', 'grenade'];
 
+const _seat = new THREE.Vector3();
 // Find the closest thing hit by a ray. ignore = entity to skip.
 export function traceShot(game, ox, oy, oz, dx, dy, dz, maxT, ignore) {
   let best = maxT, hit = null;
@@ -27,9 +28,17 @@ export function traceShot(game, ox, oy, oz, dx, dy, dz, maxT, ignore) {
     if (n === ignore || n.removed) continue;
     let cx = n.x, cy = n.y, cz = n.z;
     if (n.vehicle) {
-      // driver inside car: approximate seat position
-      const v = n.vehicle;
-      cx = v.x + Math.cos(v.h) * v.spec.wid * 0.22; cz = v.z - Math.sin(v.h) * v.spec.wid * 0.22; cy = v.y + 0.2;
+      // someone at the wheel: test the seated body itself, through the glass of their own car
+      n.m.root.getWorldPosition(_seat);
+      const lim = hit && hit.type === 'vehicle' && hit.v === n.vehicle ? hit.t + 3 : best;
+      const tH = raySphere(ox, oy, oz, dx, dy, dz, _seat.x, _seat.y + 1.6, _seat.z, 0.24, lim);
+      const tB = raySphere(ox, oy, oz, dx, dy, dz, _seat.x, _seat.y + 1.2, _seat.z, 0.34, lim);
+      const t = Math.min(tH, tB);
+      if (t < lim) {
+        best = t; hit = { type: 'npc', n, t, head: tH <= tB && !n.dead, dead: n.dead, inCar: true };
+        if (n.vehicle.spec.hgt <= 2) n.vehicle.glassHit = true;
+      }
+      continue;
     }
     if (n.dead) {
       const t = raySphere(ox, oy, oz, dx, dy, dz, cx, cy + 0.2, cz, 0.45, best);

@@ -33,7 +33,10 @@ export class NPC {
     this.fleeT = 0; this.fleeX = 0; this.fleeZ = 0;
     this.persistent = false;
     this.hostile = kind === 'cop' || kind === 'swat' ? false : false;
-    this.brawler = kind === 'civ' && chance(0.12);
+    // personality: most people avoid trouble; a rare few are hotheads who fight back or chase you down
+    this.temper = kind === 'civ' ? (chance(0.07) ? 'hothead' : 'calm') : null;
+    this.brawler = this.temper === 'hothead';
+    this.bumpT = 0;
     this.walkSpeed = rand(1.2, 1.8);
     this.punchT = 0; this.punchAnim = 0;
     this.knocked = 0;
@@ -102,6 +105,8 @@ export class NPC {
       else if (this.kind === 'civ') police.crime('assault', this.x, this.z);
     }
     if (this.health <= 0) { this.die(attacker, weapon); return; }
+    if (this.state === 'phone') this.endCall();
+    if (this.vehicle) { if (this.vehicle.ai && this.vehicle.ai.onAttacked) this.vehicle.ai.onAttacked(); this.game.audio && this.game.audio.hurt(this); return; }
     // reactions
     if (this.kind === 'civ') {
       if (this.brawler && weapon === 'fist') { this.state = 'attack'; this.target = attacker === 'player' ? this.game.player : null; }
@@ -113,8 +118,15 @@ export class NPC {
   }
 
   die(attacker, weapon) {
+    if (this.state === 'phone') this.endCall();
     this.dead = true; this.state = 'dead'; this.health = 0; this.deadT = 0;
-    if (this.vehicle) this.game.npcs.exitVehicle(this, false);
+    if (this.vehicle) {
+      // shot at the wheel: slump over and let the car roll on
+      const v = this.vehicle;
+      v.driver = null; v.corpse = this;
+      if (v.ai) v.ai.deadDriver = true;
+      v.ctl.throttle = Math.random() < 0.5 ? 0.35 : 0; v.ctl.steer = (Math.random() - 0.5) * 0.5; v.ctl.handbrake = 0;
+    }
     const g = this.game;
     g.effects.blood(this.x, this.y + 0.5, this.z, 14);
     if (attacker === 'player') {
@@ -134,8 +146,42 @@ export class NPC {
     g.noise(this.x, this.z, 25, 'death');
   }
 
+  // ---- witnesses: run a few steps, then phone the police unless stopped
+  startCall(type, x, z) {
+    this.state = 'phone'; this.call = { type, x, z, t: 0 };
+    this.fleeX = x; this.fleeZ = z;
+    if (!this.phoneIcon) {
+      const g = this.game;
+      this.phoneIcon = g.npcs.makePhoneIcon();
+      this.m.root.add(this.phoneIcon);
+    }
+    this.phoneIcon.visible = true;
+    this.m.setProp && this.m.setProp('phone');
+  }
+  endCall() {
+    this.call = null;
+    if (this.phoneIcon) this.phoneIcon.visible = false;
+    this.m.setProp && this.m.setProp(null);
+    if (this.state === 'phone') this.state = 'wander';
+  }
+  // the player walked into us
+  bumped(player) {
+    if (this.bumpT > 0 || this.state === 'attack' || this.state === 'phone') return;
+    this.bumpT = 3;
+    const g = this.game;
+    if (this.temper === 'hothead') {
+      this.state = 'attack'; this.target = player;
+      g.hud.subtitle(pick(['You got a problem?!', 'Watch where you\'re going!', 'Oh, you wanna go?', 'Big mistake, pal.']), 2.2, 'Pedestrian');
+    } else {
+      if (chance(0.4)) g.hud.subtitle(pick(['Hey, watch it!', 'Excuse YOU.', 'Ugh, tourists...', 'Sorry! Sorry!']), 1.8, 'Pedestrian');
+      // step back out of the way, then carry on
+      this.state = 'flee'; this.fleeT = 1.5; this.fleeX = player.x; this.fleeZ = player.z; this.calmFlee = true;
+    }
+  }
+
   startFlee(fx, fz, t) {
     if (this.dead || this.vehicle) return;
+    if (this.state === 'phone') return;
     if (this.kind !== 'civ') return;
     this.state = 'flee';
     this.fleeX = fx; this.fleeZ = fz;
@@ -146,7 +192,7 @@ export class NPC {
   hearNoise(x, z, kind) {
     if (this.dead || this.vehicle) return;
     if (this.kind === 'civ') {
-      if (this.state !== 'attack') this.startFlee(x, z, 10);
+      if (this.state !== 'attack' && this.state !== 'phone') this.startFlee(x, z, 10);
     } else if (this.kind === 'gang' && kind === 'shot' && Math.hypot(x - this.x, z - this.z) < 30) {
       if (this.persistent || this.game.player.lastShotNear(this.x, this.z, 30)) { this.hostile = true; this.state = 'attack'; this.target = this.game.player; }
     }
@@ -195,7 +241,8 @@ export class NPC {
   update(dt) {
     const g = this.game, world = g.world, player = g.player;
     if (this.vehicle) {
-      animateHuman(this.m, dt, 0, { seated: true, gun: false });
+      animateHuman(this.m, dt, 0, { seated: true, gun: false, headPitch: this.dead ? 0.9 : 0 });
+      if (this.dead) { this.deadT += dt; this.m.body.rotation.z = 0.35; }
       return;
     }
     // knocked into the air
@@ -252,7 +299,36 @@ export class NPC {
       this.state = 'wander'; this.initPath();
     }
 
+    this.bumpT -= dt;
+    if (this.kind === 'civ' && !player.vehicle && !player.dead && pd < 0.9 && player.speed > 1.2) this.bumped(player);
+
     switch (this.state) {
+      case 'phone': {
+        const c = this.call;
+        if (!c) { this.state = 'wander'; this.initPath(); break; }
+        c.t += dt;
+        const cd = Math.hypot(this.x - c.x, this.z - c.z);
+        if (c.t < 2.2 && cd < 14) { mx = this.x - c.x; mz = this.z - c.z; sp = 4.6; } // get some distance first
+        else {
+          this.h += angleDiff(this.h, Math.atan2(c.x - this.x, c.z - this.z)) * Math.min(1, dt * 4);
+          if (!c.dialing) { c.dialing = true; c.t = Math.max(c.t, 2.2); }
+        }
+        // a gun pointed at you ends the call
+        if (player.aiming && !player.vehicle && pd < 28 && player.aimDir) {
+          const ax = (this.x - player.x) / (pd || 1), az = (this.z - player.z) / (pd || 1);
+          if (ax * player.aimDir.x + az * player.aimDir.z > 0.93) {
+            this.endCall(); this.surrender = 2.5; this.startFlee(player.x, player.z, 12);
+            g.hud.subtitle(pick(['Okay, okay! No cops!', "I didn't see nothing!", 'Please! I hung up!']), 2, 'Witness');
+            break;
+          }
+        }
+        if (c.t > 6.5) { // call connected
+          g.police.report(c.type, c.x, c.z);
+          g.hud.help('A witness <b>reported you</b> to the police.', 3);
+          this.endCall(); this.startFlee(player.x, player.z, 8);
+        }
+        break;
+      }
       case 'wander': {
         const dx = this.goal.x - this.x, dz = this.goal.z - this.z;
         if (Math.hypot(dx, dz) < 1.2) this.nextCorner();
@@ -276,8 +352,8 @@ export class NPC {
         mx = this.x - this.fleeX; mz = this.z - this.fleeZ;
         // bias toward sidewalk corners to avoid walls
         if (this.blocked) { const t = mx; mx = -mz; mz = t; }
-        sp = 5.2;
-        if (this.fleeT <= 0) { this.state = 'wander'; this.initPath(); }
+        sp = this.calmFlee ? 2.6 : 5.2;
+        if (this.fleeT <= 0) { this.state = 'wander'; this.calmFlee = false; this.initPath(); }
         break;
       }
       case 'attack': {
@@ -341,7 +417,8 @@ export class NPC {
     const gh = world.groundHeight(this.x, this.z, this.y);
     this.y = gh < WATER_Y ? WATER_Y - 0.9 : gh;
     this.m.setWeapon(this.weapon);
-    animateHuman(this.m, dt, this.speed, { aim, gun: !!this.weapon && (aim || this.m.skinned), punch: this.punchAnim, handsUp: this.surrender > 0, twoHanded: !!(this.weapon && WEAPONS[this.weapon] && WEAPONS[this.weapon].twoHanded) });
+    if (this.surrender > 0) this.surrender -= dt;
+    animateHuman(this.m, dt, this.speed, { phone: this.state === 'phone' && this.call && this.call.dialing, aim, gun: !!this.weapon && (aim || this.m.skinned), punch: this.punchAnim, handsUp: this.surrender > 0, twoHanded: !!(this.weapon && WEAPONS[this.weapon] && WEAPONS[this.weapon].twoHanded) });
     this.syncModel();
   }
 
@@ -465,6 +542,43 @@ export class NPCManager {
       if (d2 > 220 * 220 && !n.persistent) continue; // too far to simulate
       n.update(dt);
     }
+  }
+
+  // A crime nobody in uniform saw: the nearest civilian with a clear view may phone it in.
+  callWitness(type, x, z, heat) {
+    const g = this.game;
+    for (const n of this.list) {
+      if (n.state === 'phone' && n.call && Math.hypot(n.call.x - x, n.call.z - z) < 70) {
+        // already calling about us: make it the worse crime
+        if ((heat || 0) > (n.call.heat || 0)) { n.call.type = type; n.call.heat = heat; n.call.x = x; n.call.z = z; }
+        return true;
+      }
+    }
+    let best = null, bd = 45;
+    for (const n of this.list) {
+      if (n.kind !== 'civ' || n.dead || n.vehicle || n.state === 'attack' || n.knocked > 0 || n.surrender > 0) continue;
+      const d = Math.hypot(n.x - x, n.z - z);
+      if (d >= bd) continue;
+      if (!g.world.lineOfSight(n.x, n.y + 1.6, n.z, x, g.world.groundHeight(x, z) + 1.2, z)) continue;
+      best = n; bd = d;
+    }
+    if (!best) return false;
+    best.startCall(type, x, z);
+    best.call.heat = heat;
+    g.hud.help('&#128241; A witness is <b>calling the police</b>! Stop them or get out of here.', 3);
+    return true;
+  }
+  makePhoneIcon() {
+    if (!this.phoneTex) {
+      const c = document.createElement('canvas'); c.width = c.height = 64;
+      const x = c.getContext('2d');
+      x.fillStyle = '#ff3b3b'; x.beginPath(); x.arc(32, 32, 28, 0, Math.PI * 2); x.fill();
+      x.fillStyle = '#fff'; x.fillRect(23, 14, 18, 34); x.fillStyle = '#ff3b3b'; x.fillRect(26, 18, 12, 22); x.fillStyle = '#fff'; x.fillRect(30, 43, 4, 3);
+      this.phoneTex = new THREE.CanvasTexture(c); this.phoneTex.colorSpace = THREE.SRGBColorSpace;
+    }
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.phoneTex, depthTest: false, transparent: true }));
+    sp.scale.set(0.5, 0.5, 0.5); sp.position.y = 2.25; sp.renderOrder = 5;
+    return sp;
   }
 
   noise(x, z, r, kind) {

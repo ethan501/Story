@@ -184,8 +184,18 @@ export function createHuman(look = randomLook()) {
     if (m.gunModel) { m.gunModel.rotation.x = Math.PI / 2; m.gunModel.position.set(0, -0.31, 0.02); elbowR.add(m.gunModel); }
     gun.geometry = G.gun;
   };
+  m.setProp = (id) => {
+    if (m.prop) elbowR.remove(m.prop);
+    m.prop = makeProp(id);
+    if (m.prop) { m.prop.rotation.x = Math.PI / 2; m.prop.position.set(0, -0.31, 0.02); elbowR.add(m.prop); }
+  };
   return m;
 }
+
+// A phone for witnesses (held in the right hand like a weapon, screen facing the head)
+const phoneGeo = new THREE.BoxGeometry(0.075, 0.012, 0.15).translate(0, 0, 0.04);
+const phoneMat = new THREE.MeshStandardMaterial({ color: '#111318', roughness: 0.3, metalness: 0.6 });
+function makeProp(id) { return id === 'phone' ? new THREE.Mesh(phoneGeo, phoneMat) : null; }
 
 // ---------------------------------------------------------------------------------------------
 // Skinned characters (downloaded CC0 models). The procedural animation below drives invisible
@@ -244,6 +254,11 @@ function createSkinned(look) {
     if (m.gunModel && m.gunModel.parent) m.gunModel.parent.remove(m.gunModel);
     m.gunModel = id ? makeGunModel(id) : null;
     if (m.gunModel) { m.gunModel.visible = m.gun.visible; rig.holdInHand(m.gunModel); }
+  };
+  m.setProp = (id) => {
+    if (m.prop && m.prop.parent) m.prop.parent.remove(m.prop);
+    m.prop = makeProp(id);
+    if (m.prop) rig.holdInHand(m.prop);
   };
   return m;
 }
@@ -324,7 +339,13 @@ function animateJoints(m, dt, speed, o) {
     m.armR.rotation.x = -0.4 + bob; m.elbowR.rotation.x = -1.25;
     m.armL.rotation.x = -0.85 + bob; m.elbowL.rotation.x = -1.05; m.armL.rotation.y = -0.6;
   }
+  // on the phone: hand up at the ear
+  if (o.phone) {
+    m.armR.rotation.x = -0.3; m.armR.rotation.z = -0.32; m.elbowR.rotation.x = -2.45;
+    m.headPivot.rotation.z = 0.12;
+  }
   if (o.handsUp) { m.armL.rotation.x = m.armR.rotation.x = -Math.PI; m.elbowL.rotation.x = m.elbowR.rotation.x = -0.3; }
   m.gun.visible = !!o.gun;
   m.headPivot.rotation.x = o.headPitch || 0;
+  if (!o.phone) m.headPivot.rotation.z = 0;
 }

@@ -9,7 +9,7 @@ import { NPCManager } from './npc.js';
 import { Vehicle, collideVehicles, SPECS } from './vehicle.js';
 import { TrafficAI } from './ai.js';
 import { Pickups, Markers } from './pickups.js';
-import { Projectiles, WEAPONS } from './weapons.js';
+import { Projectiles, WEAPONS, traceShot } from './weapons.js';
 import { MissionManager, STORY } from './missions.js';
 import { Player } from './player.js';
 import { CameraRig } from './camera.js';
@@ -90,6 +90,7 @@ export class Game {
     this.packagesTaken = new Set();
     this.godMode = false;
     this.Vehicle = Vehicle; // handy for debugging from the console
+    this.__trace = traceShot; this.__traffic = (g, v, i, j, di, dj) => new TrafficAI(g, v, i, j, di, dj); // test hooks
 
     this.setupWorldStuff();
     this.Aircraft = Aircraft;
