@@ -7,7 +7,7 @@ Built with [Three.js](https://threejs.org/) and made to be played on phones firs
 ## Play
 
 - **Locally:** run `npm install && npm run build`, then serve the folder with any static server, for example `python3 -m http.server 8080`, and open <http://localhost:8080>.
-- **GitHub Pages:** the workflow in `.github/workflows/pages.yml` publishes the game on every push to `main`. Turn it on under *Settings → Pages → Source: GitHub Actions*.
+- **GitHub Pages:** either serve a branch directly (*Settings → Pages → Source: Deploy from a branch*, pick the branch and `/ (root)`; the built game is committed and `.nojekyll` keeps the files as they are), or let `.github/workflows/pages.yml` build and publish on every push to `master` (*Source: GitHub Actions*). The game then lives at `https://<user>.github.io/<repo>/`.
 
 The built bundle (`dist/game.js`) is committed, so the folder also works as-is on any static host.
 
