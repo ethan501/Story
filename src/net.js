@@ -51,6 +51,80 @@ class PeerTransport {
   close() { try { this.conn && this.conn.close(); this.peer && this.peer.destroy(); } catch (e) { /* ignore */ } }
 }
 
+// claude.ai artifact pages can't use WebRTC, but they offer a "room": live messages between
+// everyone who has the page open. Messages are small (4 KiB) and may drop, so big ones are split
+// into parts and the protocol above tolerates losses.
+const PART = 1800; // worst case doubles when quotes are escaped: still under 4 KiB
+const enc = new TextEncoder();
+class RoomTransport {
+  constructor(room) { this.room = room; this.slow = true; this.parts = new Map(); this.seq = 0; }
+  async open(code) {
+    this.r = await this.room.join('sh-' + code.toLowerCase());
+    this.r.on('net', (msg) => {
+      if (msg.sameTab) return;
+      let d = msg.data;
+      if (!d || typeof d !== 'object') return;
+      if (d.__p) { // one part of a split message
+        const key = msg.peer + ':' + d.__p;
+        let e = this.parts.get(key);
+        if (!e) { e = { n: d.n, got: 0, s: [], t: performance.now() }; this.parts.set(key, e); }
+        if (e.s[d.i] == null) { e.s[d.i] = d.s; e.got++; }
+        if (e.got < e.n) { if (this.parts.size > 40) for (const [k, v] of this.parts) if (performance.now() - v.t > 3000) this.parts.delete(k); return; }
+        this.parts.delete(key);
+        try { d = JSON.parse(e.s.join('')); } catch (err) { return; }
+      }
+      this.handle(msg.peer, d);
+    }, (e) => { console.warn('room', e); this.onClose && this.onClose(); });
+    this.r.onPeers((ch) => { if (this.peer && ch.left.some((p) => p.peer === this.peer)) this.onClose && this.onClose(); });
+  }
+  async host(code) { this.isHost = true; await this.open(code); }
+  join(code) {
+    return new Promise((resolve, reject) => {
+      this.onFirst = resolve;
+      this.open(code).then(() => {
+        let tries = 0;
+        const hello = () => {
+          if (this.welcomed) return;
+          if (++tries > 12) { reject({ type: 'peer-unavailable' }); return; }
+          this.r.emit('net', { __hello: 1 }).catch(() => {});
+          setTimeout(hello, 1500);
+        };
+        hello();
+      }, (e) => reject({ type: e && e.code === 'not_permitted' ? 'room-not-permitted' : 'network' }));
+    });
+  }
+  handle(peer, d) {
+    if (this.isHost) {
+      if (d.__hello) {
+        if (!this.peer) { this.peer = peer; this.onOpen && this.onOpen(); }
+        else if (peer === this.peer) this.onRehello && this.onRehello();
+        return;
+      }
+      if (peer !== this.peer) return;
+    } else {
+      if (d.__hello) return;
+      if (!this.peer) { this.peer = peer; }
+      if (peer !== this.peer) return;
+      if (!this.welcomed) { this.welcomed = true; this.onFirst && this.onFirst(); this.onOpen && this.onOpen(); }
+    }
+    if (d.__bye) { this.onClose && this.onClose(); return; }
+    this.onData && this.onData(d);
+  }
+  send(m) {
+    if (!this.r || !this.peer) return;
+    let txt = JSON.stringify(m);
+    if (enc.encode(txt).length <= 3800) { this.r.emit('net', m).catch(() => {}); return; }
+    // split: ASCII only, so a part's size in bytes is predictable even after JSON escaping
+    txt = txt.replace(/[\u0080-\uffff]/g, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
+    const id = (++this.seq).toString(36), n = Math.ceil(txt.length / PART);
+    for (let i = 0; i < n; i++) this.r.emit('net', { __p: id, i, n, s: txt.slice(i * PART, (i + 1) * PART) }).catch(() => {});
+  }
+  close() { try { this.r && this.r.emit('net', { __bye: 1 }); this.r && this.r.leave(); } catch (e) { /* ignore */ } }
+}
+async function roomOrNull() {
+  try { return window.claude && window.claude.use ? await window.claude.use('room') : null; } catch (e) { return null; }
+}
+
 // Same-device transport (two tabs of the same browser): used for testing.
 class LocalTransport {
   host(code) {
@@ -251,15 +325,23 @@ export class Net {
   get isHost() { return this.connected && this.role === 'host'; }
 
   // ---- lobby ----
+  // claude.ai page: its room; anywhere else: WebRTC through PeerJS
+  async transport(local) {
+    if (local) return new LocalTransport();
+    const room = await roomOrNull();
+    if (room) return new RoomTransport(room);
+    if (typeof RTCPeerConnection === 'undefined') throw { type: 'browser-incompatible' };
+    return new PeerTransport();
+  }
   async host(code, local) {
     this.role = 'host'; this.code = code;
-    this.t = local ? new LocalTransport() : new PeerTransport();
+    this.t = await this.transport(local);
     this.wire();
     await this.t.host(code);
   }
   async join(code, local) {
     this.role = 'guest'; this.code = code;
-    this.t = local ? new LocalTransport() : new PeerTransport();
+    this.t = await this.transport(local);
     this.wire();
     await this.t.join(code);
   }
@@ -267,6 +349,10 @@ export class Net {
     this.t.onOpen = () => this.opened();
     this.t.onData = (m) => { try { this.receive(m); } catch (e) { console.error('net', e); } };
     this.t.onClose = () => this.closed();
+    this.t.onRehello = () => { if (this.welcomeMsg) this.send(this.welcomeMsg); };
+    // slower links (the claude.ai room) get fewer, smaller updates
+    this.snapRate = this.t.slow ? 1 / 7 : 1 / 12;
+    this.stateRate = this.t.slow ? 1 / 10 : 1 / 15;
   }
   send(m) { if (this.t) this.t.send(m); }
   leave() { if (this.t) this.t.close(); this.connected = false; }
@@ -281,7 +367,8 @@ export class Net {
       // drop the guest next to us
       const sx = p.x + Math.cos(p.h) * 2.5, sz = p.z - Math.sin(p.h) * 2.5;
       this.remote.apply({ x: sx, y: p.y, z: sz, h: p.h, f: 0, w: 0, hp: 100 }, null);
-      this.send({ t: 'welcome', x: sx, y: p.y, z: sz, h: p.h, clock: g.clock });
+      this.welcomeMsg = { t: 'welcome', x: sx, y: p.y, z: sz, h: p.h, clock: g.clock };
+      this.send(this.welcomeMsg);
       if (!this.hostHooked) { this.hostHooked = true; this.hookHost(); }
       this.known.v.clear(); this.known.n.clear(); this.lastMk = this.lastMs = null;
       g.hud.msg('PLAYER 2 JOINED', 'Co-op: jobs start when you both stand in the circle', 4, '#ff6b5e');
@@ -396,7 +483,7 @@ export class Net {
     for (const v of g.vehicles) if (v.remoteDriven && v.net) this.follow(v, v.net, dt);
     this.sendT -= dt;
     if (this.sendT > 0) return;
-    this.sendT = 1 / 12;
+    this.sendT = this.snapRate;
     const o = this.remote ? { x: this.remote.x, z: this.remote.z } : { x: g.player.x, z: g.player.z };
     const msgs = [];
     // vehicles
@@ -435,7 +522,12 @@ export class Net {
       ns.push([id, r2(n.x), r2(n.y), r2(n.z), r2(n.h), r2(n.speed || 0), f, n.weapon ? WEAPON_ORDER.indexOf(n.weapon) : -1, n.vehicle ? this.idOf(n.vehicle) : 0]);
     }
     for (const id of this.known.n) if (!seenN.has(id)) { this.known.n.delete(id); msgs.push({ t: 'dn', id }); }
-    for (const m of msgs) this.send(m);
+    // spawns and despawns travel together in one message per update
+    if (msgs.length) {
+      const b = { t: 'b', sv: [], sn: [], dv: [], dn: [] };
+      for (const m of msgs) { if (m.t === 'sv') b.sv.push(m); else if (m.t === 'sn') b.sn.push(m); else if (m.t === 'dv') b.dv.push(m.id); else b.dn.push(m.id); }
+      this.send(b);
+    }
     // markers (mission circles), sent when they change
     const mk = g.markers.list.filter((m) => !m.local).map((m) => [r2(m.x), r2(m.z), m.color, r2(m.r), (m.opts && m.opts.label) || '', m.opts && m.opts.y != null ? r2(m.opts.y) : null]);
     const mkKey = JSON.stringify(mk);
@@ -444,10 +536,13 @@ export class Net {
       t: 's', c: r2(g.clock), wl: g.police.level, rain: g.weather ? r2(g.weather.target) : 0,
       p: this.playerState(p), v: vs, n: ns, fx: this.fxQueue.splice(0),
     };
-    if (mkKey !== this.lastMk) { this.lastMk = mkKey; snap.mk = mk; }
+    // mission state is re-sent every couple of seconds too, in case an update was lost
+    const now = performance.now(), refresh = now - (this.refreshAt || 0) > 2000;
+    if (refresh) this.refreshAt = now;
+    if (mkKey !== this.lastMk || refresh) { this.lastMk = mkKey; snap.mk = mk; }
     const mission = { o: this.hud.objective || '', tm: this.hud.timer ?? null, ct: this.hud.counter || '', tg: g.missions.target(), b: g.missions.blips(), gv: Object.keys(g.missions.giverMarkers).filter((k) => g.missions.giverMarkers[k]) };
     const msKey = JSON.stringify(mission);
-    if (msKey !== this.lastMs) { this.lastMs = msKey; snap.ms = mission; }
+    if (msKey !== this.lastMs || refresh) { this.lastMs = msKey; snap.ms = mission; }
     this.send(snap);
   }
   playerState(p) {
@@ -480,6 +575,9 @@ export class Net {
       case 'st': {
         if (!r) return;
         const v = m.v ? this.byId.get(m.v) : null;
+        // they left a car we still think they're driving (lost "exit")
+        const was = r.vehicle;
+        if (was && was !== v && was.remoteDriven) this.release(was, null);
         if (v && m.seat === 'd' && !v.remoteDriven && v.driver !== 'player') this.takeOver(v);
         r.apply(m, v);
         if (v && m.vs && v.remoteDriven) {
@@ -500,12 +598,7 @@ export class Net {
         const v = this.byId.get(m.id);
         if (!v || !r) return;
         if (v.passenger === r) v.passenger = null;
-        if (v.remoteDriven) {
-          v.remoteDriven = false; v.driver = null; v.net = null;
-          if (m.vs) { Object.assign(v, { x: m.vs.x, y: m.vs.y, z: m.vs.z, h: m.vs.h, vx: m.vs.vx, vz: m.vs.vz, vy: m.vs.vy || 0 }); v.health = m.vs.hp; }
-          v.ctl.throttle = 0; v.ctl.steer = 0; v.ctl.handbrake = 1;
-          if (v.isAircraft) { v.ctl.pitch = 0; v.ctl.roll = 0; v.ctl.lift = 0; }
-        }
+        if (v.remoteDriven) this.release(v, m.vs);
         r.setVehicle(null);
         break;
       }
@@ -521,6 +614,7 @@ export class Net {
         } else if (m.k === 'h' && g.police.heli && !g.police.heli.dead) g.police.heli.damage(m.a);
         break;
       }
+      case 'need': for (const id of m.v || []) this.known.v.delete(id); for (const id of m.n || []) this.known.n.delete(id); break;
       case 'crime': g.police.crime(m.c, m.x, m.z); break;
       case 'noise': g.noise(m.x, m.z, m.r, m.k); break;
       case 'airfire': {
@@ -530,6 +624,13 @@ export class Net {
       }
       case 'clearwanted': g.police.clear && g.police.clear(); break;
     }
+  }
+  // the guest got out: the host simulates this vehicle again
+  release(v, vs) {
+    v.remoteDriven = false; v.driver = null; v.net = null;
+    if (vs) { Object.assign(v, { x: vs.x, y: vs.y, z: vs.z, h: vs.h, vx: vs.vx, vz: vs.vz, vy: vs.vy || 0 }); v.health = vs.hp; }
+    v.ctl.throttle = 0; v.ctl.steer = 0; v.ctl.handbrake = 1;
+    if (v.isAircraft) { v.ctl.pitch = 0; v.ctl.roll = 0; v.ctl.lift = 0; }
   }
   // the guest got in the driver's seat: the host stops simulating this vehicle
   takeOver(v) {
@@ -559,6 +660,8 @@ export class Net {
   // ================================= GUEST =================================
   beginGuest(m) {
     const g = this.game;
+    if (this.begun) return;
+    this.begun = true;
     // our own world is only scenery: clear the local traffic, people and mission markers
     for (const v of g.vehicles) v.remove();
     g.vehicles.length = 0;
@@ -586,6 +689,7 @@ export class Net {
       case 'welcome': this.beginGuest(m); break;
       case 'sv': {
         if (this.pv.has(m.id)) return;
+        if (!this.begun) return;
         const v = m.air ? new Aircraft(g, m.ty, m.x, m.z, m.h) : new Vehicle(g, m.ty, m.x, m.z, m.h, m.c);
         v.netId = m.id; v.netPuppet = true; v.persistent = true; v.first = true;
         g.vehicles.push(v); this.pv.set(m.id, v);
@@ -599,7 +703,7 @@ export class Net {
         v.remove(); const i = g.vehicles.indexOf(v); if (i >= 0) g.vehicles.splice(i, 1);
         break;
       }
-      case 'sn': { if (!this.pn.has(m.id)) { const n = new NPCPuppet(g, m.id, m.k, m.l); this.pn.set(m.id, n); g.npcs.list.push(n); } break; }
+      case 'sn': { if (this.begun && !this.pn.has(m.id)) { const n = new NPCPuppet(g, m.id, m.k, m.l); this.pn.set(m.id, n); g.npcs.list.push(n); } break; }
       case 'dn': {
         const n = this.pn.get(m.id);
         if (!n) return;
@@ -608,6 +712,12 @@ export class Net {
         break;
       }
       case 's': this.applySnapshot(m); break;
+      case 'b':
+        for (const x of m.sv) this.guestReceive(x);
+        for (const x of m.sn) this.guestReceive(x);
+        for (const id of m.dv) this.guestReceive({ t: 'dv', id });
+        for (const id of m.dn) this.guestReceive({ t: 'dn', id });
+        break;
       case 'dmg': g.player.damage(m.a, m.x != null ? { x: m.x, z: m.z } : null); break;
       case 'vdmg': { const v = g.player.vehicle; if (v && v.netId === m.id && !v.netPuppet) { v.netDamage = true; v.damage(m.a, 'net'); v.netDamage = false; } break; }
       case 'eject': { const v = g.player.vehicle; if (v && v.netId === m.id) g.player.exitVehicle(true); break; }
@@ -624,14 +734,20 @@ export class Net {
     g.police.level = m.wl;
     if (g.weather) { g.weather.target = m.rain; g.weather.nextChange = 1e9; }
     const now = performance.now();
+    const needV = [], needN = [];
     for (const r of m.v) {
       const v = this.pv.get(r[0]);
-      if (!v) continue;
+      if (!v) { needV.push(r[0]); continue; }
+      v.lastSeen = now;
       v.net = { r, at: now };
       v.hostDriven = !!(r[8] & 8); v.hostPassenger = !!(r[8] & 16); v.ownedByMe = !!(r[8] & 64); v.locked = !!(r[8] & 256);
       if (v.first) { v.x = r[1]; v.y = r[2]; v.z = r[3]; v.h = r[4]; v.first = false; }
     }
-    for (const r of m.n) { const n = this.pn.get(r[0]); if (n) n.apply(r); }
+    for (const r of m.n) { const n = this.pn.get(r[0]); if (n) { n.lastSeen = now; n.apply(r); } else needN.push(r[0]); }
+    // a lost "spawn" message: ask again; a lost "despawn": drop what the host stopped sending
+    if ((needV.length || needN.length) && now - (this.needAt || 0) > 1000) { this.needAt = now; this.send({ t: 'need', v: needV.slice(0, 40), n: needN.slice(0, 40) }); }
+    for (const [id, v] of this.pv) if (now - (v.lastSeen || now) > 4000 && g.player.vehicle !== v) { this.pv.delete(id); v.remove(); const i = g.vehicles.indexOf(v); if (i >= 0) g.vehicles.splice(i, 1); }
+    for (const [id, n] of this.pn) if (now - (n.lastSeen || now) > 4000) { this.pn.delete(id); n.remove(); const i = g.npcs.list.indexOf(n); if (i >= 0) g.npcs.list.splice(i, 1); }
     // the host's character
     const hp = m.p;
     const hv = hp.v ? this.pv.get(hp.v) : null;
@@ -648,6 +764,9 @@ export class Net {
   }
   mirrorMarkers(list) {
     const g = this.game;
+    const key = JSON.stringify(list);
+    if (key === this.mkKey) return;
+    this.mkKey = key;
     for (const mk of [...g.markers.list]) if (!mk.local) g.markers.remove(mk);
     for (const [x, z, color, r, label, y] of list) g.markers.add(x, z, color, { radius: r, label: label || undefined, y: y ?? undefined });
   }
@@ -662,7 +781,7 @@ export class Net {
     // our own state, ~15 times a second
     this.stateT -= dt;
     if (this.stateT <= 0) {
-      this.stateT = 1 / 15;
+      this.stateT = this.stateRate;
       const s = { t: 'st', ...this.playerState(p) };
       const v = p.vehicle;
       if (v && !v.netPuppet && p.seat !== 'pass') {

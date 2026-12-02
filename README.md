@@ -32,6 +32,7 @@ The built bundle (`dist/game.js`) is committed, so the folder also works as-is o
 
 How it works:
 
+- **Inside the claude.ai page** the game can't use WebRTC, so it uses the page's built-in live "room" instead. Share the page with your friend as **Contributor** or **Editor** (Viewers can watch the page but can't send moves), and both of you must be signed in.
 - The host's device runs the city (traffic, people, police, missions) and streams it to the guest; each player drives their own character and car, so controls feel instant on both phones. It is peer-to-peer over WebRTC using the free [PeerJS](https://peerjs.com/) matchmaking and relay servers, so there is no game server to run. Both players need an internet connection.
 - **Jobs:** both players have to stand in the job circle to start one. Either player can complete objectives (steal the car, reach the drop, stop the target), story dialogue and objectives show on both screens, and both get the reward. The Street Race counts the host's car; the guest can ride along.
 - **Shared rides:** press **F** / **ENTER** next to your partner's car to ride shotgun and shoot out the window (**SHOOT** on touch). In the Hornet chopper or the Vortex jet, the passenger is the **gunner**: machine guns on **LMB** / **GUNS**, homing missiles on **RMB** / **MSL**, while the other player flies.

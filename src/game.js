@@ -300,7 +300,7 @@ export class Game {
           return true;
         } catch (e) {
           if (e && e.type === 'unavailable-id') continue;
-          where(`Couldn't create a room (${(e && (e.type || e.message)) || 'network error'}). Check your connection and try again.`);
+          where(e && e.type === 'browser-incompatible' ? 'This browser can\'t do online play here. Open the game\'s own web page (not inside another app) and try again.' : `Couldn't create a room (${(e && (e.type || e.message)) || 'network error'}). Check your connection and try again.`);
           return false;
         }
       }
@@ -324,7 +324,7 @@ export class Game {
         badge(`CO-OP · ROOM ${code}`);
       } catch (e) {
         const t = e && e.type;
-        status(t === 'peer-unavailable' ? 'No game with that code. Check it and try again.' : t === 'network' || t === 'server-error' ? 'Can\'t reach the matchmaking server. Check your connection.' : 'Couldn\'t connect. Make sure your friend is hosting and try again.');
+        status(t === 'room-not-permitted' ? 'This page won\'t let you join: ask your friend to share it with you as <b>Contributor</b> or <b>Editor</b>.' : t === 'peer-unavailable' ? 'No game with that code. Check it and try again.' : t === 'network' || t === 'server-error' ? 'Can\'t reach the matchmaking server. Check your connection.' : 'Couldn\'t connect. Make sure your friend is hosting and try again.');
         this.net.role = null;
       }
     };
