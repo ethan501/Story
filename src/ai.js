@@ -191,7 +191,7 @@ export function startRoadRage(game, v) {
   const p = game.player;
   const ai = new NavAI(game, v, {
     mode: 'chase', ram: true, speedF: 0.95,
-    target: () => (p.vehicle ? { x: p.vehicle.x, z: p.vehicle.z, vx: p.vehicle.vx, vz: p.vehicle.vz, veh: true } : { x: p.x, z: p.z }),
+    target: () => { const t = game.nearestPlayer(v.x, v.z); return t.vehicle ? { x: t.vehicle.x, z: t.vehicle.z, vx: t.vehicle.vx, vz: t.vehicle.vz, veh: true } : { x: t.x, z: t.z }; },
   });
   ai.rage = 40;
   ai.kind = 'rage';
@@ -277,7 +277,7 @@ export class NavAI extends DriverBase {
       }
       if (this.rage <= 0 || d > 220 || p.dead) { this.rage = null; this.mode = 'flee'; this.ram = false; this.speedF = 0.75; v.roadRage = false; }
     }
-    const tgt = this.getTarget();
+    const tgt = this.getTarget(this);
     if (!tgt) { v.ctl.throttle = 0; v.ctl.handbrake = 1; return; }
     const dx = tgt.x - v.x, dz = tgt.z - v.z;
     const d = Math.hypot(dx, dz);

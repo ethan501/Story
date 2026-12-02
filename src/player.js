@@ -5,6 +5,7 @@ import { circleVsAABB, circleVsOBB } from './physics.js';
 import { WEAPONS, WEAPON_ORDER, traceShot } from './weapons.js';
 import { WATER_Y } from './world.js';
 import { buzz } from './input.js';
+import { passengerSeat } from './net.js';
 
 export class Player {
   constructor(game) {
@@ -125,8 +126,28 @@ export class Player {
     return best;
   }
 
+  // co-op: ride along in the other player's car / aircraft (gunner in a chopper or jet)
+  enterAsPassenger(v) {
+    const g = this.game;
+    this.vehicle = v; this.seat = 'pass';
+    v.passenger = 'player';
+    const sp = passengerSeat(v);
+    v.model.add(this.m.root);
+    this.m.root.position.set(sp[0], sp[1], sp[2]);
+    this.m.root.rotation.set(0, 0, 0);
+    animateHuman(this.m, 0.016, 0, { seated: true });
+    this.aiming = false;
+    if (g.net.role === 'guest') g.net.guestEnter(v, true);
+    g.hud.vehicleName(v.spec.name);
+    g.audio.enterCar();
+    g.hud.help(v.isAircraft && v.spec.guns
+      ? (this.game.input.isTouch ? 'You\'re the gunner! <b>GUNS</b> fires, <b>MSL</b> launches missiles. <b>BAIL</b> to jump out.' : 'You\'re the gunner! <b>LMB</b> machine guns, <b>RMB</b> missiles. <b>F</b> to jump out.')
+      : (this.game.input.isTouch ? 'Riding shotgun. <b>SHOOT</b> for drive-bys.' : 'Riding shotgun. Hold <b>RMB</b> and click to shoot out the window.'), 5);
+    if (g.rig) g.rig.idle = 2;
+  }
   enterVehicle(v) {
     const g = this.game;
+    this.seat = 'drive';
     if (v.driver && v.driver.npc) {
       const d = v.driver;
       g.npcs.exitVehicle(d, true);
@@ -168,6 +189,21 @@ export class Player {
     const v = this.vehicle;
     if (!v) return;
     const g = this.game;
+    if (this.seat === 'pass') {
+      if (v.passenger === 'player') v.passenger = null;
+      if (g.net.role === 'guest' && g.net.connected) g.net.guestExit(v, true);
+      v.model.remove(this.m.root);
+      g.scene.add(this.m.root);
+      this.vehicle = null; this.seat = null;
+      const lx = Math.cos(v.h), lz = -Math.sin(v.h), off = v.spec.wid / 2 + 0.7;
+      this.x = v.x - lx * off; this.z = v.z - lz * off; this.y = Math.max(v.y, g.world.groundHeight(this.x, this.z, v.y)); this.h = v.h;
+      this.vx = v.vx * 0.5; this.vz = v.vz * 0.5; this.vy = 0;
+      if (v.isAircraft && !v.grounded) { this.x = v.x; this.z = v.z; this.y = v.y - 2; this.grounded = false; g.hud.help('Bailed out! Your parachute opens automatically.', 3); }
+      else if (v.speed > 12 && !force) { this.knocked = 1.0; this.damage(Math.min(30, v.speed * 0.8)); }
+      return;
+    }
+    if (g.net.role === 'guest' && g.net.connected && v.netId) g.net.guestExit(v, false);
+    this.seat = null;
     const fast = v.speed > 12;
     v.driver = null;
     v.ctl.throttle = 0; v.ctl.steer = 0; v.ctl.handbrake = fast ? 0 : 1;
@@ -201,6 +237,30 @@ export class Player {
     const v = this.vehicle, g = this.game;
     if (v.dead && v.exploded) { this.exitVehicle(true); return; }
     if (v.sinking > 1.2) { this.exitVehicle(true); return; }
+    if (this.seat === 'pass') {
+      // passenger: no driving; shoot out the window, or work the guns in an armed aircraft
+      if (input.hit('KeyF')) { this.exitVehicle(); return; }
+      if (input.hit('KeyR')) g.audio.nextStation();
+      if (v.isAircraft) {
+        if (v.spec.guns && !v.dead) {
+          const wantGuns = input.fire(), wantMsl = input.aimHit() || input.hit('ControlLeft') || input.hit('KeyX');
+          if (g.net.role === 'guest' && v.netPuppet) {
+            this.gunSendT = (this.gunSendT || 0) - dt;
+            if (wantGuns && this.gunSendT <= 0) { this.gunSendT = 0.07; g.net.send({ t: 'airfire', w: 'g' }); buzz(10); }
+            if (wantMsl) g.net.send({ t: 'airfire', w: 'm' });
+          } else {
+            if (wantGuns) { v.fireGuns(); buzz(10); }
+            if (wantMsl) v.fireMissile();
+          }
+        }
+      } else {
+        const w = WEAPONS[this.weapon];
+        this.aiming = (input.aim() || (input.isTouch && input.fire())) && !w.melee && !w.thrown && this.weapon !== 'rpg';
+        if (this.aiming && input.fire()) this.tryFire(input);
+      }
+      this.x = v.x; this.z = v.z; this.y = v.y; this.speed = v.speed;
+      return;
+    }
     if (v.isAircraft) {
       // planes: W/S pitch (stick), A/D roll, Shift throttle up, Space throttle down
       // helicopter: W/S tilt, A/D turn, Shift climb, Space descend
@@ -211,7 +271,7 @@ export class Player {
       if (input.hit('KeyR')) g.audio.nextStation();
       if (input.hit('KeyF')) { this.exitVehicle(); return; }
       // weapons: fire = machine gun, aim / right click / Ctrl = missile
-      if (v.spec.guns && !v.dead) {
+      if (v.spec.guns && !v.dead && !v.passenger) {
         if (input.fire()) { v.fireGuns(); buzz(10); }
         if (input.aimHit() || input.hit('ControlLeft') || input.hit('KeyX')) v.fireMissile();
       }
@@ -241,7 +301,22 @@ export class Player {
     // entering a car
     if (input.hit('KeyF')) {
       const v = this.findEnterableVehicle();
-      if (v) { this.enterVehicle(v); return; }
+      if (v) {
+        const net = g.net;
+        if (net && net.connected) {
+          const partnerDrives = net.role === 'host' ? v.driver === net.remote : v.netPuppet && v.hostDriven;
+          const partnerRides = net.role === 'host' ? v.passenger === net.remote : (v.netPuppet ? v.hostPassenger : v.passenger === 'remote');
+          if (partnerDrives) {
+            if (partnerRides || v.passenger) { g.hud.help('No room in there.', 2); return; }
+            this.enterAsPassenger(v); return;
+          }
+          if (net.role === 'guest' && v.netPuppet) {
+            if (v.locked) return;
+            net.guestEnter(v, false);
+          }
+        }
+        this.enterVehicle(v); return;
+      }
     }
     const w = WEAPONS[this.weapon];
     this.aiming = !this.swimming && input.aim() && !w.melee;
@@ -471,6 +546,13 @@ export class Player {
     }
   }
 
+  // swap the character model (co-op: player 2 wears different clothes)
+  restyle(look) {
+    const parent = this.m.root.parent;
+    if (parent) parent.remove(this.m.root);
+    this.m = createHuman(look);
+    (parent || this.game.scene).add(this.m.root);
+  }
   syncModel() {
     if (this.vehicle) return;
     this.m.root.position.set(this.x, this.y, this.z);

@@ -36,7 +36,17 @@ class Mission {
   get p() { return this.game.player; }
   get pv() { return this.game.player.vehicle; }
   pos() { const p = this.p; return p.vehicle ? { x: p.vehicle.x, z: p.vehicle.z } : { x: p.x, z: p.z }; }
-  near(x, z, r) { const q = this.pos(); return Math.hypot(q.x - x, q.z - z) < r; }
+  // co-op aware helpers: either player counts
+  get partner() { const n = this.game.net; return n && n.connected ? n.remote : null; }
+  inVeh(v) { if (!v) return false; const r = this.partner; return this.game.player.vehicle === v || !!(r && r.vehicle === v); }
+  near(x, z, r) {
+    const q = this.pos(); if (Math.hypot(q.x - x, q.z - z) < r) return true;
+    const o = this.partner; if (!o || o.dead) return false;
+    const ox = o.vehicle ? o.vehicle.x : o.x, oz = o.vehicle ? o.vehicle.z : o.z;
+    return Math.hypot(ox - x, oz - z) < r;
+  }
+  ejectAll(v) { if (this.game.player.vehicle === v) this.game.player.exitVehicle(true); if (this.game.net) this.game.net.ejectRemote(v); }
+  giveAll(id, ammo) { this.p.giveWeapon(id, ammo); if (this.game.net) this.game.net.give(id, ammo); }
   pass() { this.mm.pass(this); }
   fail(reason) { this.mm.fail(this, reason); }
   baseUpdate(dt) {
@@ -97,7 +107,7 @@ class WheelsUp extends Mission {
     if (this.car.dead) return this.fail('The car was destroyed');
     if (this.stage === 'steal') {
       this.blipList = [{ x: this.car.x, z: this.car.z, color: '#4da3ff', size: 9, edge: true }];
-      if (this.pv === this.car) {
+      if (this.inVeh(this.car)) {
         this.stage = 'return';
         this.game.police.setLevel(1);
         this.game.hud.help('The alarm tripped! Lose the cops or just get the car to Ines.');
@@ -106,14 +116,14 @@ class WheelsUp extends Mission {
       }
     } else if (this.stage === 'return') {
       this.blipList = [{ x: this.garage.x, z: this.garage.z, color: '#ffd34d', size: 9, edge: true }];
-      if (this.pv !== this.car) {
+      if (!this.inVeh(this.car)) {
         this.blipList.push({ x: this.car.x, z: this.car.z, color: '#4da3ff', size: 9, edge: true });
         this.objective('Get back in the <b style="color:#4da3ff">Furia GT</b>');
       } else this.objective('Take the car to <b style="color:#ffd34d">Ines\' Garage</b>');
-      if (this.pv === this.car && this.game.markers.inside(this.dest, this.car.x, this.car.z, 1) && this.car.speed < 6) {
+      if (this.inVeh(this.car) && this.game.markers.inside(this.dest, this.car.x, this.car.z, 1) && this.car.speed < 6) {
         const pct = this.car.health / this.car.maxHealth;
         this.reward = 1000 + Math.round(pct * 1000);
-        this.game.player.exitVehicle(true);
+        this.ejectAll(this.car);
         this.car.locked = true;
         this.say([['Ines', pct > 0.8 ? 'Not a scratch. Maybe you are worth something.' : 'Looks like you drove it through a car wash made of rocks. Still, it runs.']]);
         this.pass();
@@ -134,7 +144,7 @@ class Collections extends Mission {
       ['Ines', 'He hangs out in Northgate Park with a couple of his boys. Remind him.'],
       ['Ines', "Here, take my old pistol. Try not to shoot yourself."],
     ]);
-    this.p.giveWeapon('pistol', 48);
+    this.giveAll('pistol', 48);
     this.p.weapon = 'pistol';
     const b = blockBounds(5, 0);
     const cx = (b.x0 + b.x1) / 2, cz = (b.z0 + b.z1) / 2;
@@ -213,7 +223,7 @@ class HotPackage extends Mission {
     if (this.van.dead) return this.fail('The van was destroyed');
     if (this.stage === 'getin') {
       this.blipList = [{ x: this.van.x, z: this.van.z, color: '#4da3ff', size: 9, edge: true }];
-      if (this.pv === this.van) {
+      if (this.inVeh(this.van)) {
         this.stage = 'drive';
         this.game.police.setLevel(2);
         this.timeLeft = 240;
@@ -223,11 +233,11 @@ class HotPackage extends Mission {
     } else if (this.stage === 'drive') {
       const wanted = this.game.police.level > 0;
       this.blipList = [{ x: this.drop.x, z: this.drop.z, color: '#ffd34d', size: 9, edge: true }];
-      if (this.pv !== this.van) {
+      if (!this.inVeh(this.van)) {
         this.blipList.push({ x: this.van.x, z: this.van.z, color: '#4da3ff', size: 9, edge: true });
         this.objective('Get back in the <b style="color:#4da3ff">van</b>');
       } else this.objective(wanted ? '<b style="color:#ff6060">Lose the cops</b>, then go to the <b style="color:#ffd34d">drop</b>' : 'Deliver the package to the <b style="color:#ffd34d">drop</b>');
-      if (this.pv === this.van && this.game.markers.inside(this.dest, this.van.x, this.van.z, 1.5)) {
+      if (this.inVeh(this.van) && this.game.markers.inside(this.dest, this.van.x, this.van.z, 1.5)) {
         if (wanted) { this.game.hud.help('Not with the cops on your tail!', 2); return; }
         if (this.van.speed < 6) {
           this.reward = 4000 + Math.max(0, Math.round(this.timeLeft * 5));
@@ -369,7 +379,7 @@ class Dockside extends Mission {
       ['Dex', 'The Red Tide crew jacked one of my trucks. It\'s sitting in their container yard down south.'],
       ['Dex', "Get it back and drive it to Ines. Take this, you'll need more than a pistol."],
     ]);
-    this.p.giveWeapon('smg', 150);
+    this.giveAll('smg', 150);
     this.p.weapon = 'smg';
     const b = blockBounds(11, 11);
     const cx = (b.x0 + b.x1) / 2, cz = b.z1 + 5;
@@ -395,7 +405,7 @@ class Dockside extends Mission {
       if (this.near(this.truck.x, this.truck.z, 35)) {
         for (const n of alive) { n.hostile = true; if (n.state !== 'attack') { n.state = 'attack'; n.target = this.p; } }
       }
-      if (this.pv === this.truck) {
+      if (this.inVeh(this.truck)) {
         this.stage = 'deliver';
         this.dest = this.marker(this.L.ines.rx, this.L.ines.rz, '#ffd34d', { radius: 4.5 });
         this.say([['Dex', "They'll come after you. Keep moving!"]]);
@@ -417,11 +427,11 @@ class Dockside extends Mission {
           const d = v.driver; g.npcs.exitVehicle(d, false); d.hostile = true; d.state = 'attack'; d.target = this.p;
         }
       }
-      if (this.pv !== this.truck) {
+      if (!this.inVeh(this.truck)) {
         this.blipList.push({ x: this.truck.x, z: this.truck.z, color: '#4da3ff', size: 9, edge: true });
         this.objective('Get back in the <b style="color:#4da3ff">truck</b>');
       } else this.objective('Deliver the truck to <b style="color:#ffd34d">Ines\' Garage</b>');
-      if (this.pv === this.truck && g.markers.inside(this.dest, this.truck.x, this.truck.z, 2) && this.truck.speed < 6) {
+      if (this.inVeh(this.truck) && g.markers.inside(this.dest, this.truck.x, this.truck.z, 2) && this.truck.speed < 6) {
         this.reward = 7000;
         this.say([['Ines', "Dex's truck, in my garage? You two are getting along. Good."]]);
         this.pass();
@@ -442,7 +452,7 @@ class Finale extends Mission {
       ['Ines', "We hit it, we split it, and you're on a boat out of Port Solano before sunrise."],
       ['Ines', "There's a rocket launcher in the trunk. Strongbox trucks don't stop for anything else."],
     ]);
-    this.p.giveWeapon('rpg', 4);
+    this.giveAll('rpg', 4);
     const g = this.game;
     this.truck = this.vehicle('armored', roadCoord(6) - 6, roadCoord(4) + 20, 0, '#4a5560');
     const d = this.npc('swat', this.truck.x, this.truck.z);
@@ -536,7 +546,7 @@ class RepoMan extends Mission {
     if (this.stage === 'take') {
       this.objective(`Repossess the <b style="color:#4da3ff">${label}</b> (${this.idx + 1}/2)`);
       this.blipList = [{ x: car.x, z: car.z, color: '#4da3ff', size: 9, edge: true }];
-      if (this.pv === car) {
+      if (this.inVeh(car)) {
         this.stage = 'return';
         const o = this.owners[this.idx];
         if (!o.dead) { o.state = 'attack'; o.target = this.p; g.hud.subtitle(this.idx === 0 ? 'HEY! That\'s MY car!' : 'Get out of my ride!', 2.2, 'Owner'); }
@@ -551,10 +561,10 @@ class RepoMan extends Mission {
       }
     } else if (this.stage === 'return') {
       this.blipList = [{ x: this.garage.x, z: this.garage.z, color: '#ffd34d', size: 9, edge: true }];
-      if (this.pv !== car) { this.blipList.push({ x: car.x, z: car.z, color: '#4da3ff', size: 9, edge: true }); this.objective(`Get back in the <b style="color:#4da3ff">${label}</b>`); }
+      if (!this.inVeh(car)) { this.blipList.push({ x: car.x, z: car.z, color: '#4da3ff', size: 9, edge: true }); this.objective(`Get back in the <b style="color:#4da3ff">${label}</b>`); }
       else this.objective('Bring it to <b style="color:#ffd34d">Ines\' Garage</b>');
-      if (this.pv === car && g.markers.inside(this.dest, car.x, car.z, 1) && car.speed < 6) {
-        this.p.exitVehicle(true); car.locked = true;
+      if (this.inVeh(car) && g.markers.inside(this.dest, car.x, car.z, 1) && car.speed < 6) {
+        this.ejectAll(car); car.locked = true;
         this.removeMarker(this.dest);
         if (this.idx === 0) { this.idx = 1; this.stage = 'take'; this.say([['Ines', 'One down. The Ranger is parked over in Midtown.']]); }
         else {
@@ -590,7 +600,7 @@ class Getaway extends Mission {
     if (car.dead) return this.fail('The getaway car was destroyed');
     if (this.stage === 'getin') {
       this.blipList = [{ x: car.x, z: car.z, color: '#4da3ff', size: 9, edge: true }];
-      if (this.pv === car) {
+      if (this.inVeh(car)) {
         this.stage = 'drive';
         this.dest = this.marker(this.store.x, this.store.z, '#ffd34d', { radius: 4 });
         this.objective('Pull up outside <b style="color:#ffd34d">Gold Coast Jewelers</b>');
@@ -598,7 +608,7 @@ class Getaway extends Mission {
       }
     } else if (this.stage === 'drive') {
       this.blipList = [{ x: this.store.x, z: this.store.z, color: '#ffd34d', size: 9, edge: true }];
-      if (this.pv === car && g.markers.inside(this.dest, car.x, car.z, 1.5) && car.speed < 4) {
+      if (this.inVeh(car) && g.markers.inside(this.dest, car.x, car.z, 1.5) && car.speed < 4) {
         this.removeMarker(this.dest);
         this.timeLeft = null; g.hud.timer(null);
         this.stage = 'wait'; this.waitT = 9;
@@ -615,7 +625,7 @@ class Getaway extends Mission {
       this.waitT -= dt;
       for (const n of this.crew) if (!n.removed && !n.dead) { n.state = 'idle'; const dx = car.x - n.x, dz = car.z - n.z; n.move(dt, dx, dz, this.waitT < 4 ? 5 : 0); }
       if (this.waitT < 4 && !this.alarm) { this.alarm = true; g.hud.subtitle('*ALARM BELLS*', 2, ''); g.police.setLevel(2); }
-      if (this.pv !== car) return this.fail('You abandoned the crew');
+      if (!this.inVeh(car)) return this.fail('You abandoned the crew');
       if (this.waitT <= 0) {
         for (const n of this.crew) n.remove();
         this.say([['Robber', 'GO GO GO!', 1.5], ['Dex', 'Cops all over the scanner. Shake them, then come to the docks.']]);
@@ -626,7 +636,7 @@ class Getaway extends Mission {
     } else if (this.stage === 'escape') {
       const wanted = g.police.level > 0;
       this.blipList = [{ x: this.dropPt.x, z: this.dropPt.z, color: '#3dff8a', size: 9, edge: true }];
-      if (this.pv !== car) return this.fail('You left the crew behind');
+      if (!this.inVeh(car)) return this.fail('You left the crew behind');
       this.objective(wanted ? '<b style="color:#ff6060">Lose the cops</b>, then drop the crew at the <b style="color:#3dff8a">docks</b>' : 'Drop the crew at the <b style="color:#3dff8a">docks</b>');
       if (g.markers.inside(this.dest, car.x, car.z, 1.5) && car.speed < 6) {
         if (wanted) { g.hud.help('Not with the cops on your tail!', 2); return; }
@@ -655,7 +665,7 @@ class LooseLips extends Mission {
       ['Ines', 'He\'s driving to Police HQ to make a statement. He doesn\'t get there.'],
       ['Ines', 'Take this. Shoot through the windshield if you have to.'],
     ]);
-    this.p.giveWeapon('smg', 150);
+    this.giveAll('smg', 150);
     this.hq = g.world.nearestRoadPoint(L.police.x, L.police.z);
     // start him on a road node a good distance from HQ
     let best = null, bd = 0;
@@ -736,7 +746,7 @@ class SkyPirate extends Mission {
       this.say([['Dex', 'I could see the smoke from here. Beautiful.']]);
       return this.pass();
     }
-    if (this.stage === 'jet' && this.jet && !this.jet.dead && this.pv !== this.jet) {
+    if (this.stage === 'jet' && this.jet && !this.jet.dead && !this.inVeh(this.jet)) {
       this.objective('Steal the <b style="color:#4da3ff">Vortex jet</b> at the airport (or get creative)');
       this.blipList = [{ x: this.jet.x, z: this.jet.z, color: '#4da3ff', size: 9, edge: true }, ...left.map((t) => ({ x: t.x, z: t.z, color: '#ff4d4d', size: 8 }))];
       return;
@@ -1010,14 +1020,26 @@ export class MissionManager {
     }
     if (this.cooldown > 0 || p.dead) return;
     // giver markers: walk in on foot
+    const net = g.net, r = net && net.connected ? net.remote : null;
     for (const giver of ['ines', 'dex']) {
       const mk = this.giverMarkers[giver];
-      if (mk && !p.vehicle && g.markers.inside(mk, p.x, p.z)) {
-        if (g.police.level > 0) { g.hud.help('Lose your wanted level first.', 2); continue; }
-        const M = this.available(giver)[0];
-        if (M) this.start(M);
-        return;
+      if (!mk) continue;
+      const meIn = !p.vehicle && !p.dead && g.markers.inside(mk, p.x, p.z);
+      const partnerIn = !!r && !r.vehicle && !r.dead && g.markers.inside(mk, r.x, r.z);
+      if (!meIn && !partnerIn) continue;
+      if (r && meIn !== partnerIn) {
+        // co-op: both players have to stand in the circle
+        this.waitT = (this.waitT || 0) - 1 / 60;
+        if (meIn) g.hud.help('Waiting for your partner to step into the circle...', 1);
+        else if (this.waitT <= 0) g.hud.help('Your partner is waiting in the job circle. Join them!', 1);
+        if (this.waitT <= 0) { this.waitT = 1; net.send({ t: 'help', s: meIn ? 'Your partner is waiting in the job circle. Join them!' : 'Waiting for your partner to step into the circle...', d: 1.2 }); }
+        continue;
       }
+      if (!r && !meIn) continue;
+      if (g.police.level > 0) { g.hud.help('Lose your wanted level first.', 2); if (r) net.send({ t: 'help', s: 'Lose your wanted level first.', d: 2 }); continue; }
+      const M = this.available(giver)[0];
+      if (M) this.start(M);
+      return;
     }
     // taxi side job
     if (p.vehicle && p.vehicle.type === 'taxi' && g.input.hit('KeyT')) this.start(TaxiJob);

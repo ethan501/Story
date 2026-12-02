@@ -464,6 +464,13 @@ export class Vehicle {
 
   damage(amount, source) {
     if (this.dead) return;
+    const net = this.game.net;
+    // a mirrored car on the guest: report weapon hits to the host, ignore the rest
+    if (this.netPuppet) { if (source === 'player' && net && !net.mute) net.send({ t: 'hit', k: 'v', id: this.netId, a: amount }); return; }
+    // the car you're driving is tougher than everyone else's
+    if ((this.driver === 'player' || this.remoteDriven) && source !== 'net') amount *= 0.45;
+    // the guest owns this car: pass real damage on to them (crashes they work out themselves)
+    if (this.remoteDriven) { if (source !== undefined && net) net.send({ t: 'vdmg', id: net.idOf(this), a: amount }); return; }
     this.health -= amount;
     if (this.health <= 0 && this.burnTimer < 0) {
       this.health = 0;
@@ -633,7 +640,7 @@ export class Vehicle {
           world.knockLamp(col.lamp, this.vx, this.vz);
           this.vx *= 0.82; this.vz *= 0.82;
           this.game.audio && this.game.audio.crash(0.4, this);
-          if (this.driver === 'player') this.game.police.crime('property', this.x, this.z);
+          if (this.driver === 'player' || this.remoteDriven) this.game.police.crime('property', this.x, this.z);
           continue;
         }
         this.x += res.nx * res.pen; this.z += res.nz * res.pen;
@@ -702,18 +709,19 @@ export function collideVehicles(list, game) {
             B.spin -= ((b.oz * nx - b.ox * nz) * jImp) / mB * 0.05;
             const imp = -rel;
             if (imp > 3) {
-              const involvesPlayer = A.driver === 'player' || B.driver === 'player';
+              const isP = (v) => v.driver === 'player' || v.remoteDriven;
+              const involvesPlayer = isP(A) || isP(B);
               const sc = involvesPlayer ? 1 : 0.4;
               A.onImpact(imp * Math.sqrt(mB / mA) * 0.8, sc);
               B.onImpact(imp * Math.sqrt(mA / mB) * 0.8, sc);
-              if (A.driver === 'player' || B.driver === 'player') {
-                const other = A.driver === 'player' ? B : A;
+              if (involvesPlayer) {
+                const other = isP(A) ? B : A;
                 other.lastAttacker = 'player';
                 if (other.ai && other.ai.onRammed) other.ai.onRammed(imp, true);
                 if (other.type === 'police' && imp > 6) game.police.crime('copcar', other.x, other.z);
               }
-              if (A.ai && A.ai.onRammed && B.driver !== 'player') A.ai.onRammed(imp * 0.3);
-              if (B.ai && B.ai.onRammed && A.driver !== 'player') B.ai.onRammed(imp * 0.3);
+              if (A.ai && A.ai.onRammed && !isP(B)) A.ai.onRammed(imp * 0.3);
+              if (B.ai && B.ai.onRammed && !isP(A)) B.ai.onRammed(imp * 0.3);
             }
           }
           done = true;

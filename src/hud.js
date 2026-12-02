@@ -19,7 +19,11 @@ export class HUD {
     this.waypoint = null;
     this.mapT = 0;
     this.helpQueue = [];
-    this.fm.addEventListener('click', (e) => this.onMapClick(e));
+    this.fmZoom = 1; this.fmCx = 0; this.fmCz = 0; // full-map view: zoom and centre (world metres)
+    this.mmZoom = 1;
+    // tap the minimap (phones) to cycle its zoom; + / - keys do the same on a keyboard
+    $('mmwrap').addEventListener('pointerdown', (e) => { e.stopPropagation(); this.cycleMinimapZoom(); });
+    this.setupMapControls();
     this.fm.addEventListener('contextmenu', (e) => { e.preventDefault(); this.waypoint = null; });
   }
 
@@ -185,7 +189,7 @@ export class HUD {
     const cx = W / 2, cy = H / 2, R = W / 2 - 4;
     const px = p.vehicle ? p.vehicle.x : p.x, pz = p.vehicle ? p.vehicle.z : p.z;
     const speed = p.vehicle ? p.vehicle.speed : 0;
-    const scale = (W / 220) * (p.vehicle ? clamp(0.85 - speed * 0.008, 0.45, 0.85) : 1.0); // px per metre
+    const scale = (W / 220) * (p.vehicle ? clamp(0.85 - speed * 0.008, 0.45, 0.85) : 1.0) * this.mmZoom; // px per metre
     const rot = g.rig.yaw + Math.PI;
     const map = g.world.mapCanvas, ext = g.world.mapExt;
     const k = map.width / (ext * 2);
@@ -240,13 +244,21 @@ export class HUD {
     c.save();
     c.translate(x, y);
     const sz = b.size || 6;
-    if (edge) {
+    if (edge && b.shape !== 'partner') {
       c.fillStyle = b.color; c.strokeStyle = '#000'; c.lineWidth = 1;
       c.beginPath(); c.arc(0, 0, sz * 0.8, 0, Math.PI * 2); c.fill(); c.stroke();
     } else if (b.icon) {
       c.fillStyle = '#111'; c.beginPath(); c.arc(0, 0, sz + 3, 0, Math.PI * 2); c.fill();
       c.fillStyle = b.color; c.font = `bold ${sz * 1.7}px sans-serif`; c.textAlign = 'center'; c.textBaseline = 'middle';
       c.fillText(b.icon, 0, 1);
+    } else if (b.shape === 'partner') {
+      // the other player: a green ring with a dot, pulsing
+      const pulse = 1 + 0.15 * Math.sin(performance.now() / 180);
+      c.lineWidth = Math.max(2, sz * 0.28);
+      c.strokeStyle = '#0b2a12'; c.beginPath(); c.arc(0, 0, sz * pulse, 0, Math.PI * 2); c.stroke();
+      c.lineWidth = Math.max(1.5, sz * 0.2);
+      c.strokeStyle = '#3dff6e'; c.beginPath(); c.arc(0, 0, sz * pulse, 0, Math.PI * 2); c.stroke();
+      c.fillStyle = '#3dff6e'; c.beginPath(); c.arc(0, 0, sz * 0.35, 0, Math.PI * 2); c.fill();
     } else if (b.shape === 'square') {
       c.fillStyle = b.color; c.strokeStyle = '#000'; c.fillRect(-sz / 2, -sz / 2, sz, sz); c.strokeRect(-sz / 2, -sz / 2, sz, sz);
     } else {
@@ -256,6 +268,61 @@ export class HUD {
     c.restore();
   }
 
+  // Full map: scroll wheel / pinch to zoom, drag to pan, tap to set a waypoint.
+  setupMapControls() {
+    const fm = this.fm, ptrs = new Map();
+    let moved = 0, pinch = 0;
+    const toCanvas = (e) => { const r = fm.getBoundingClientRect(); return { mx: ((e.clientX - r.left) / r.width) * fm.width, my: ((e.clientY - r.top) / r.height) * fm.height }; };
+    const zoomAt = (f, e) => {
+      const { mx, my } = toCanvas(e);
+      const before = this.mapToWorld(mx, my);
+      this.fmZoom = clamp(this.fmZoom * f, 1, 8);
+      const after = this.mapToWorld(mx, my);
+      this.fmCx += before.x - after.x; this.fmCz += before.z - after.z;
+      this.clampMapView();
+    };
+    fm.addEventListener('wheel', (e) => { e.preventDefault(); zoomAt(Math.exp(-Math.sign(e.deltaY) * Math.min(Math.abs(e.deltaY), 120) * 0.002), e); }, { passive: false });
+    fm.addEventListener('pointerdown', (e) => { fm.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY }); moved = 0; if (ptrs.size === 2) { const [a, b] = [...ptrs.values()]; pinch = Math.hypot(a.x - b.x, a.y - b.y); } });
+    fm.addEventListener('pointermove', (e) => {
+      const prev = ptrs.get(e.pointerId);
+      if (!prev) return;
+      const cur = { x: e.clientX, y: e.clientY };
+      if (ptrs.size === 1) {
+        const r = fm.getBoundingClientRect(), ext = this.game.world.mapExt;
+        const mpp = (ext * 2) / this.fmZoom / r.width; // metres per CSS pixel
+        this.fmCx -= (cur.x - prev.x) * mpp; this.fmCz -= (cur.y - prev.y) * mpp;
+        this.clampMapView();
+      } else if (ptrs.size === 2) {
+        ptrs.set(e.pointerId, cur);
+        const [a, b] = [...ptrs.values()];
+        const d = Math.hypot(a.x - b.x, a.y - b.y);
+        if (pinch > 0) zoomAt(d / pinch, { clientX: (a.x + b.x) / 2, clientY: (a.y + b.y) / 2 });
+        pinch = d;
+      }
+      moved += Math.abs(cur.x - prev.x) + Math.abs(cur.y - prev.y);
+      ptrs.set(e.pointerId, cur);
+    });
+    const up = (e) => {
+      const wasTap = ptrs.size === 1 && moved < 8 && e.type === 'pointerup' && e.button !== 2;
+      ptrs.delete(e.pointerId);
+      if (ptrs.size < 2) pinch = 0;
+      if (wasTap) this.onMapClick(e);
+    };
+    fm.addEventListener('pointerup', up);
+    fm.addEventListener('pointercancel', up);
+  }
+  cycleMinimapZoom(dir = 0) {
+    const steps = [0.6, 1, 1.6, 2.4];
+    let i = steps.findIndex((z) => Math.abs(z - this.mmZoom) < 0.01);
+    i = dir ? Math.max(0, Math.min(steps.length - 1, i + dir)) : (i + 1) % steps.length;
+    this.mmZoom = steps[i];
+    this.popup && this.popup(`Minimap zoom ${this.mmZoom}x`);
+  }
+  clampMapView() {
+    const ext = this.game.world.mapExt, half = ext / this.fmZoom;
+    this.fmCx = clamp(this.fmCx, -ext + half, ext - half);
+    this.fmCz = clamp(this.fmCz, -ext + half, ext - half);
+  }
   toggleMap(open) {
     this.mapOpen = open ?? !this.mapOpen;
     $('mapwrap').style.display = this.mapOpen ? 'flex' : 'none';
@@ -266,8 +333,12 @@ export class HUD {
     }
   }
   mapToWorld(mx, my) {
-    const ext = this.game.world.mapExt;
-    return { x: (mx / this.fm.width) * ext * 2 - ext, z: (my / this.fm.height) * ext * 2 - ext };
+    const ext = this.game.world.mapExt, span = (ext * 2) / this.fmZoom;
+    return { x: this.fmCx + (mx / this.fm.width - 0.5) * span, z: this.fmCz + (my / this.fm.height - 0.5) * span };
+  }
+  worldToMap(x, z) {
+    const ext = this.game.world.mapExt, k = (this.fm.width * this.fmZoom) / (ext * 2);
+    return [(x - this.fmCx) * k + this.fm.width / 2, (z - this.fmCz) * k + this.fm.height / 2];
   }
   onMapClick(e) {
     const r = this.fm.getBoundingClientRect();
@@ -278,25 +349,32 @@ export class HUD {
   drawFullMap() {
     const g = this.game, c = this.fmc, W = this.fm.width;
     const ext = g.world.mapExt;
-    const k = W / (ext * 2);
-    c.drawImage(g.world.mapCanvas, 0, 0, W, W);
+    const map = g.world.mapCanvas, mk = map.width / (ext * 2);
+    const span = (ext * 2) / this.fmZoom;
+    c.fillStyle = '#1b4e66'; c.fillRect(0, 0, W, W);
+    c.drawImage(map, (this.fmCx - span / 2 + ext) * mk, (this.fmCz - span / 2 + ext) * mk, span * mk, span * mk, 0, 0, W, W);
     c.fillStyle = 'rgba(0,0,0,0.15)'; c.fillRect(0, 0, W, W);
+    const P = (x, z) => this.worldToMap(x, z);
     const p = g.player;
     const tgt = g.gpsTarget();
     if (tgt) {
       const pts = this.route(p.x, p.z, tgt.x, tgt.z);
       c.strokeStyle = tgt.color || '#c04dff'; c.lineWidth = 4;
       c.beginPath();
-      pts.forEach(([x, z], i) => { const X = (x + ext) * k, Z = (z + ext) * k; i ? c.lineTo(X, Z) : c.moveTo(X, Z); });
+      pts.forEach(([x, z], i) => { const [X, Z] = P(x, z); i ? c.lineTo(X, Z) : c.moveTo(X, Z); });
       c.stroke();
     }
-    for (const b of g.blips(true)) this.drawBlip(c, (b.x + ext) * k, (b.z + ext) * k, { ...b, size: (b.size || 6) * W / 700 }, false);
+    for (const b of g.blips(true)) { const [X, Z] = P(b.x, b.z); this.drawBlip(c, X, Z, { ...b, size: (b.size || 6) * W / 700 * Math.min(2, Math.sqrt(this.fmZoom)) }, false); }
     // labels for districts
     c.fillStyle = 'rgba(255,255,255,0.75)'; c.font = `bold ${W / 50}px sans-serif`; c.textAlign = 'center';
     const lab = [['WEST PALMS', -320, 0], ['DOWNTOWN', 0, -40], ['MIDTOWN', 180, -300], ['CORAL BEACH', 450, -250], ['THE DOCKS', 470, 300], ['MIDTOWN', 0, 360]];
-    for (const [t, x, z] of lab) c.fillText(t, (x + ext) * k, (z + ext) * k);
+    for (const [t, x, z] of lab) { const [X, Z] = P(x, z); c.fillText(t, X, Z); }
+    // zoom hint
+    c.fillStyle = 'rgba(255,255,255,0.6)'; c.font = `${W / 60}px sans-serif`; c.textAlign = 'left';
+    c.fillText(this.fmZoom > 1.05 ? `Zoom ${this.fmZoom.toFixed(1)}x` : 'Scroll or pinch to zoom, drag to move', W * 0.02, W * 0.97);
     c.save();
-    c.translate((p.x + ext) * k, (p.z + ext) * k);
+    const [PX, PZ] = P(p.vehicle ? p.vehicle.x : p.x, p.vehicle ? p.vehicle.z : p.z);
+    c.translate(PX, PZ);
     c.rotate(Math.PI - (p.vehicle ? p.vehicle.h : p.h));
     c.fillStyle = '#fff'; c.strokeStyle = '#000'; c.lineWidth = 2;
     const a = W / 90;

@@ -176,6 +176,7 @@ export function createHuman(look = randomLook()) {
   elbowR.add(gun);
   gun.visible = false;
   const m = { root, body, torso, headPivot, armL, armR, legL, legR, kneeL, kneeR, elbowL, elbowR, gun, phase: Math.random() * 6, look };
+  m.spec = { ...look, model: false };
   m.setWeapon = (id) => {
     if (m.weaponId === id) return;
     m.weaponId = id;
@@ -236,7 +237,8 @@ function createSkinned(look) {
   if (bottom) for (const n of o.bottom) clothes[n] = bottom;
   Object.assign(clothes, look.clothes || {});
   const skin = look.skin && SKINS.includes(look.skin) ? look.skin : look.skin || pick(SKINS);
-  const ch = makeCharacter(key, { skin, hair: look.hair || pick(HAIRS), clothes });
+  const hair = look.hair || pick(HAIRS);
+  const ch = makeCharacter(key, { skin, hair, clothes });
   const root = new THREE.Group();
   const body = new THREE.Group();
   root.add(body);
@@ -248,6 +250,8 @@ function createSkinned(look) {
     torso: P(), headPivot: P(), armL: P(), armR: P(), legL: P(), legR: P(), kneeL: P(), kneeR: P(), elbowL: P(), elbowR: P(),
     gun: { visible: false }, phase: Math.random() * 6, look,
   };
+  // everything needed to rebuild this exact person on another device
+  m.spec = { outfit: key, top: top || undefined, bottom: bottom || undefined, clothes: look.clothes, skin, hair, shirt: look.shirt, pants: look.pants, longHair: look.longHair };
   m.setWeapon = (id) => {
     if (m.weaponId === id) return;
     m.weaponId = id;

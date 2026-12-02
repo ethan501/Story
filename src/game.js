@@ -17,6 +17,7 @@ import { TrafficLights } from './lights.js';
 import { Weather } from './weather.js';
 import { Aircraft } from './aircraft.js';
 import { RenderPipeline } from './render.js';
+import { Net, makeCode } from './net.js';
 import { rand, pick, clamp, formatMoney, lerp } from './utils.js';
 
 const SAVE_KEY = 'solanoHeat.save.v1';
@@ -94,6 +95,7 @@ export class Game {
 
     this.setupWorldStuff();
     this.Aircraft = Aircraft;
+    this.net = new Net(this);
     this.spawnAircraft();
     if (this.input.isTouch) this.touchEl = setupTouch(this.input, document.getElementById('ui'));
     addEventListener('resize', () => this.onResize());
@@ -166,6 +168,7 @@ export class Game {
     for (const key of ['gunshop', 'gunshop2']) this.shopMarkers.push({ kind: 'gun', mk: m.add(L[key].x, L[key].z, '#e0e0e0', { label: 'G', radius: 1.3 }) });
     for (const key of ['respray', 'respray2']) this.shopMarkers.push({ kind: 'respray', mk: m.add(L[key].x, L[key].z, '#c77dff', { label: 'R', radius: 4, height: 3 }) });
     this.shopMarkers.push({ kind: 'save', mk: m.add(L.safehouse.x, L.safehouse.z, '#3ddc84', { label: 'H', radius: 1.3 }) });
+    for (const s of this.shopMarkers) s.mk.local = true; // every player has their own shops
     // healing + armor
     this.pickups.spawn('health', L.hospital.x + 3, L.hospital.z, 0, { respawn: 60 });
     this.pickups.spawn('armor', L.police.x + 3, L.police.z, 0, { respawn: 120 });
@@ -272,6 +275,69 @@ export class Game {
       if (this.started && !this.input.isTouch) this.hud.help('Mouse capture is blocked here, so <b>hold a mouse button and drag</b> to look around.', 6);
     });
     $('mapclose').onclick = () => this.hud.toggleMap(false);
+    this.setupLobby();
+  }
+  // ---- co-op lobby (title screen + pause menu)
+  setupLobby() {
+    const $ = (id) => document.getElementById(id);
+    const local = /[?&]mplocal/.test(location.search); // same-device test mode
+    const status = (h) => { $('mpStatus').innerHTML = h; };
+    let hasSave = false;
+    try { hasSave = !!localStorage.getItem(SAVE_KEY); } catch (e) { /* ignore */ }
+    $('btnHostSave').style.display = hasSave ? '' : 'none';
+    $('btnMulti').onclick = () => { const p = $('mpPanel'); p.style.display = p.style.display === 'none' ? 'flex' : 'none'; };
+    const badge = (t) => { $('roomBadge').textContent = t; };
+    const host = async (fresh, where) => {
+      for (let tries = 0; tries < 3; tries++) {
+        const code = makeCode();
+        where(`Creating a room...`);
+        try {
+          await this.net.host(code, local);
+          this.roomCode = code;
+          where(`Your room code<span class="code">${code}</span>Send it to your friend. They can join any time.`);
+          badge(`CO-OP ROOM ${code} · waiting for player 2`);
+          this.net.onConnected = () => badge(`CO-OP · ROOM ${code}`);
+          return true;
+        } catch (e) {
+          if (e && e.type === 'unavailable-id') continue;
+          where(`Couldn't create a room (${(e && (e.type || e.message)) || 'network error'}). Check your connection and try again.`);
+          return false;
+        }
+      }
+      return false;
+    };
+    $('btnHostNew').onclick = async () => { if (await host(true, status)) setTimeout(() => this.begin(true), 1200); };
+    $('btnHostSave').onclick = async () => { if (await host(false, status)) setTimeout(() => this.begin(false), 1200); };
+    $('btnInvite').onclick = async () => {
+      if (this.net.role) { $('inviteInfo').innerHTML = this.roomCode ? `Room code<span class="code">${this.roomCode}</span>` : ''; return; }
+      await host(false, (h) => { $('inviteInfo').innerHTML = h; });
+    };
+    $('joinCode').addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') $('btnJoin').click(); });
+    $('btnJoin').onclick = async () => {
+      const code = $('joinCode').value.trim().toUpperCase();
+      if (code.length < 4) { status('Enter the code your friend sees on their screen.'); return; }
+      status('Connecting...');
+      this.net.onFail = () => status('Lost the connection. Try again.');
+      try {
+        await this.net.join(code, local);
+        status('Connected! Loading your friend\'s city...');
+        badge(`CO-OP · ROOM ${code}`);
+      } catch (e) {
+        const t = e && e.type;
+        status(t === 'peer-unavailable' ? 'No game with that code. Check it and try again.' : t === 'network' || t === 'server-error' ? 'Can\'t reach the matchmaking server. Check your connection.' : 'Couldn\'t connect. Make sure your friend is hosting and try again.');
+        this.net.role = null;
+      }
+    };
+  }
+  // joining a friend's game: no save, no local missions, the host's world streams in
+  beginAsGuest() {
+    const $ = (id) => document.getElementById(id);
+    $('title').style.display = 'none';
+    $('hud').style.display = 'block';
+    this.audio.init();
+    this.started = true;
+    this.setPaused(false);
+    this.hud.help(this.input.isTouch ? 'You joined your friend. Walk into a job circle together to start a mission.' : 'You joined your friend. Stand in a job circle together to start a mission. <b>F</b> next to their car to ride along.', 7);
   }
   begin(fresh) {
     const $ = (id) => document.getElementById(id);
@@ -305,6 +371,7 @@ export class Game {
 
   // ---------------------------------------------------------------- save/load
   save() {
+    if (this.net.isGuest) return; // the host's game is the one that gets saved
     const p = this.player;
     const data = {
       money: this.money, clock: this.clock, completed: [...this.missions.completed],
@@ -331,11 +398,36 @@ export class Game {
   // ---------------------------------------------------------------- events
   addMoney(n) { this.money = Math.max(0, this.money + n); }
   camShake(s) { this.rig.shake = Math.min(1.2, this.rig.shake + s); }
-  noise(x, z, r, kind) { this.npcs.noise(x, z, r, kind); }
+  noise(x, z, r, kind) {
+    if (this.net.isGuest) { if (!this.net.mute) this.net.send({ t: 'noise', x, z, r, k: kind }); return; }
+    this.npcs.noise(x, z, r, kind);
+  }
+  // ---- co-op helpers: where the players are, and who is nearest
+  focusPoints() {
+    const p = this.player, out = [{ x: p.vehicle ? p.vehicle.x : p.x, z: p.vehicle ? p.vehicle.z : p.z }];
+    const r = this.net.connected && this.net.remote;
+    if (r) out.push({ x: r.vehicle ? r.vehicle.x : r.x, z: r.vehicle ? r.vehicle.z : r.z });
+    return out;
+  }
+  nearestPlayer(x, z) {
+    const p = this.player, r = this.net.connected && this.net.remote;
+    if (!r || r.dead) return p;
+    if (p.dead) return r;
+    const pp = p.vehicle || p, rp = r.vehicle || r;
+    return Math.hypot(pp.x - x, pp.z - z) <= Math.hypot(rp.x - x, rp.z - z) ? p : r;
+  }
+  allPlayersDead() { const r = this.net.connected && this.net.remote; return this.player.dead && (!r || r.dead); }
 
   explosion(x, y, z, r, dmg, owner, srcVehicle) {
     this.effects.explosion(x, y, z, r);
     this.audio.explosion({ x, z });
+    if (this.visualOnly) return; // mirrored from the other player: they already dealt the damage
+    const rem = this.net.isHost && this.net.remote;
+    if (rem && !rem.dead) {
+      const rx = rem.vehicle ? rem.vehicle.x : rem.x, rz = rem.vehicle ? rem.vehicle.z : rem.z;
+      const rd = Math.hypot(rx - x, rz - z), R0 = r * 1.6;
+      if (rd < R0) { const f = 1 - rd / R0; if (rem.vehicle && rem.seat === 'd') rem.vehicle.damage(dmg * f * 2, owner || 'npc'); else if (!rem.vehicle) rem.damage(dmg * f * 0.6, { x, z }); }
+    }
     const p = this.player;
     const pd = Math.hypot((p.vehicle ? p.vehicle.x : p.x) - x, (p.vehicle ? p.vehicle.z : p.z) - z);
     if (pd < 40) buzz(pd < 15 ? 90 : 40);
@@ -456,6 +548,9 @@ export class Game {
     out.push({ x: L.respray.x, z: L.respray.z, color: '#c77dff', icon: 'R', size: 6 }, { x: L.respray2.x, z: L.respray2.z, color: '#c77dff', icon: 'R', size: 6 });
     if (this.hud.waypoint) out.push({ x: this.hud.waypoint.x, z: this.hud.waypoint.z, color: '#c04dff', size: 9, edge: true, shape: 'square' });
     out.push(...this.missions.blips());
+    // your co-op partner: a green circle
+    const r = this.net && this.net.connected && this.net.remote;
+    if (r) out.push({ x: r.vehicle ? r.vehicle.x : r.x, z: r.vehicle ? r.vehicle.z : r.z, color: '#3dff6e', size: 14, edge: true, shape: 'partner' });
     if (this.police.level > 0) {
       const ph = Math.floor(this.time * 4) % 2;
       for (const v of this.vehicles) if (v.isPolice && !v.dead) out.push({ x: v.x, z: v.z, color: ph ? '#ff3030' : '#3060ff', size: 7, shape: 'square' });
@@ -468,13 +563,19 @@ export class Game {
   // ---------------------------------------------------------------- traffic
   updateTraffic(dt) {
     const p = this.player;
-    const px = p.vehicle ? p.vehicle.x : p.x, pz = p.vehicle ? p.vehicle.z : p.z;
-    const camDir = this.rig.dir;
+    const focus = this.focusPoints();
+    // spawn around one player at a time (alternating in co-op)
+    this.spawnSide = (this.spawnSide || 0) + 1;
+    const fi = this.spawnSide % focus.length;
+    const { x: px, z: pz } = focus[fi];
+    const camDir = fi === 0 ? this.rig.dir : { x: 0, z: 0 };
+    const rem = this.net.connected && this.net.remote;
     // despawn
     for (let i = this.vehicles.length - 1; i >= 0; i--) {
       const v = this.vehicles[i];
-      const d = Math.hypot(v.x - px, v.z - pz);
-      const keep = v.persistent || v === p.vehicle || (v.isPolice && this.police.level > 0 && d < 400);
+      let d = Infinity;
+      for (const f of focus) d = Math.min(d, Math.hypot(v.x - f.x, v.z - f.z));
+      const keep = v.persistent || v === p.vehicle || (rem && v === rem.vehicle) || (v.isPolice && this.police.level > 0 && d < 400);
       const tooFar = d > 230 || (v.parkedSpot && v.driver == null && d > 160) || (v.dead && d > 100) || (v.sinking > 6);
       if (!keep && tooFar) {
         if (v.driver && v.driver.npc) v.driver.remove();
@@ -487,7 +588,7 @@ export class Game {
     this.trafficT -= dt;
     let moving = 0;
     for (const v of this.vehicles) if (v.ai && v.ai.kind === 'traffic') moving++;
-    if (this.trafficT <= 0 && moving < this.maxTraffic) {
+    if (this.trafficT <= 0 && moving < this.maxTraffic * (focus.length > 1 ? 1.5 : 1)) {
       this.trafficT = 0.25;
       const i = Math.floor(rand(0, N + 1)), j = Math.floor(rand(0, N + 1));
       const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]].filter(([di, dj]) => i + di >= 0 && i + di <= N && j + dj >= 0 && j + dj <= N);
@@ -511,7 +612,7 @@ export class Game {
       }
     }
     // put destroyed aircraft back once the player is far from the airport
-    if (Math.hypot(px, pz - 700) > 500) {
+    if (focus.every((f) => Math.hypot(f.x, f.z - 700) > 500)) {
       for (const slot of this.world.planeSlots || []) if (slot.v && (slot.v.dead || slot.v.removed) && slot.v !== p.vehicle) {
         if (!slot.v.removed) { slot.v.remove(); this.vehicles.splice(this.vehicles.indexOf(slot.v), 1); }
         slot.v = null;
@@ -521,7 +622,8 @@ export class Game {
     // parked cars near the player
     for (const s of this.world.parkedSpots) {
       if (s.v) continue;
-      const d = Math.hypot(s.x - px, s.z - pz);
+      let d = Infinity;
+      for (const f of focus) d = Math.min(d, Math.hypot(s.x - f.x, s.z - f.z));
       if (d < 130 && d > 50) {
         const v = new Vehicle(this, weighted(s.types || [['sedan', 30], ['compact', 25], ['suv', 15], ['muscle', 10], ['sports', 8], ['van', 6]]), s.x, s.z, s.h + rand(-0.03, 0.03));
         v.parkedSpot = s; s.v = v;
@@ -636,7 +738,10 @@ export class Game {
     const dt = Math.min(0.05, (now - this.last) / 1000) * this.timeScale;
     this.last = now;
     if (this.started) this.handleGlobalKeys();
-    if (!this.paused && this.started) this.update(dt);
+    if (this.started && (!this.paused || this.net.connected)) {
+      if (this.paused) { const i = this.input; i.keys.clear(); i.virtual.clear(); i.mouse = [false, false, false]; i.joy.active = false; i.pressed.clear(); }
+      this.update(dt);
+    } else if (this.net.connected) this.net.update(dt);
     else if (!this.started) this.titleUpdate(dt);
     this.pipeline.render();
     this.input.endFrame();
@@ -691,27 +796,31 @@ export class Game {
   update(dt) {
     this.time += dt;
     const inp = this.input;
-    if (this.hud.mapOpen) { inp.dx = inp.dy = 0; }
+    if (this.hud.mapOpen) { inp.dx = inp.dy = 0; inp.wheel = 0; } // the wheel zooms the map instead
+    if (inp.hit('Equal') || inp.hit('NumpadAdd')) this.hud.cycleMinimapZoom(1);
+    if (inp.hit('Minus') || inp.hit('NumpadSubtract')) this.hud.cycleMinimapZoom(-1);
     const p = this.player;
     // suppress weapon switching keys while shop is open
     if (this.hud.shopOpen) for (let k = 1; k <= 7; k++) inp.pressed.delete('Digit' + k);
     p.update(dt, inp);
     if (this.touchEl) setTouchMode(this.touchEl, !p.vehicle ? 'foot' : p.vehicle.isAircraft ? (p.vehicle.spec.kind === 'heli' ? 'heli' : 'air') : 'car');
-    this.missions.update(dt);
-    for (const v of this.vehicles) if (v.ai && v.driver !== 'player') v.ai.update(dt);
-    const px = p.vehicle ? p.vehicle.x : p.x, pz = p.vehicle ? p.vehicle.z : p.z;
+    const guest = this.net.isGuest;
+    if (!guest) this.missions.update(dt);
+    for (const v of this.vehicles) if (v.ai && v.driver !== 'player' && !v.remoteDriven) v.ai.update(dt);
+    const focus = this.focusPoints();
     const active = [];
     for (const v of this.vehicles) {
       if (v.removed) continue;
-      const d = Math.abs(v.x - px) + Math.abs(v.z - pz);
+      if (v.netPuppet || v.remoteDriven) { active.push(v); continue; } // moved by the network
+      let d = Infinity;
+      for (const f of focus) d = Math.min(d, Math.abs(v.x - f.x) + Math.abs(v.z - f.z));
       if (d > 320 && !v.persistent) continue;
       v.update(dt);
       if (v.speed > 0.05 || v.driver || !v.grounded) v.collideStatic();
       active.push(v);
     }
     collideVehicles(active, this);
-    this.npcs.update(dt);
-    this.police.update(dt);
+    if (!guest) { this.npcs.update(dt); this.police.update(dt); }
     this.projectiles.update(dt);
     this.pickups.update(dt);
     this.markers.update(dt);
@@ -725,7 +834,8 @@ export class Game {
       for (const f of this.world.fires) if (Math.abs(f.x - p.x) < 70 && Math.abs(f.z - p.z) < 70) this.effects.fire(f.x + rand(-0.2, 0.2), f.y, f.z + rand(-0.2, 0.2));
     }
     this.effects.update(dt);
-    this.updateTraffic(dt);
+    if (!guest) this.updateTraffic(dt);
+    this.net.update(dt);
     this.updateShops(dt);
     this.updateStunts(dt);
     this.rig.update(dt, inp);

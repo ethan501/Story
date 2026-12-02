@@ -24,6 +24,16 @@
         <div class="tag">An open-city crime sandbox. Steal cars, pull jobs, outrun the law.</div>
         <button id="btnContinue" class="btn primary">Continue</button>
         <button id="btnNew" class="btn">New Game</button>
+        <button id="btnMulti" class="btn">Play with a Friend</button>
+        <div id="mpPanel" class="mppanel" style="display:none">
+          <div class="mprow"><b>Host</b> &mdash; start a game and give your friend the code
+            <div><button id="btnHostNew" class="btn small">Host new game</button> <button id="btnHostSave" class="btn small">Host my saved game</button></div>
+          </div>
+          <div class="mprow"><b>Join</b> &mdash; enter your friend's code
+            <div><input id="joinCode" maxlength="5" placeholder="CODE" autocomplete="off" autocapitalize="characters" spellcheck="false"> <button id="btnJoin" class="btn small primary">Join</button></div>
+          </div>
+          <div id="mpStatus"></div>
+        </div>
         <div class="controls">
           <div><b>WASD</b> move / drive</div><div><b>Mouse</b> look / aim</div>
           <div><b>Shift</b> sprint</div><div><b>Space</b> jump / handbrake</div>
@@ -63,6 +73,7 @@
       <div id="district"></div>
       <div id="speedo"></div>
       <div id="fps"></div>
+      <div id="roomBadge"></div>
       <div id="shop"></div>
     </div>
 
@@ -76,6 +87,8 @@
         <h1>PAUSED</h1>
         <button id="btnResume" class="btn primary">Resume</button>
         <button id="btnSave" class="btn">Save Game</button>
+        <button id="btnInvite" class="btn">Invite a Friend</button>
+        <div id="inviteInfo" class="mpstatus"></div>
         <div class="settings">
           <label>Volume <input id="volume" type="range" min="0" max="1" step="0.05" value="0.8"></label>
           <label>Radio <input id="music" type="range" min="0" max="1" step="0.05" value="0.5"></label>

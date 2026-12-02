@@ -143,9 +143,11 @@ export class Police {
     this.spawnT = 0;
     this.arrestT = 0;
     this.flash = 0;
-    this.chaseTarget = () => {
+    this.chaseTarget = (ai) => {
       if (this.level === 0) return null;
-      const pl = this.game.player;
+      // each car chases whichever player is closest to it
+      const pl = ai && ai.v ? this.game.nearestPlayer(ai.v.x, ai.v.z) : this.game.player;
+      if (pl.isRemote) { const rv = pl.vehicle; return rv ? { x: rv.x, z: rv.z, vx: rv.vx, vz: rv.vz, y: rv.y, veh: true } : { x: pl.x, z: pl.z, vx: pl.vx, vz: pl.vz, y: pl.y }; }
       if (this.seen) return pl.vehicle ? { x: pl.vehicle.x, z: pl.vehicle.z, vx: pl.vehicle.vx, vz: pl.vehicle.vz, y: pl.vehicle.y, veh: true } : { x: pl.x, z: pl.z, vx: pl.vx, vz: pl.vz, y: pl.y };
       return { x: this.lastSeen.x, z: this.lastSeen.z };
     };
@@ -179,6 +181,9 @@ export class Police {
   crime(type, x, z) {
     const c = CRIMES[type];
     if (!c) return;
+    // the guest's crimes are judged by the host
+    const net = this.game.net;
+    if (net && net.isGuest) { if (!net.mute) net.send({ t: 'crime', c: type, x, z }); return; }
     if (this.game.noPolice) return;
     // Not wanted yet and no cop around: only a witness phoning it in brings the police.
     // Crimes against the police themselves are always seen.

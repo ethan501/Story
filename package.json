@@ -21,6 +21,7 @@
   },
   "homepage": "https://github.com/ethan501/Story#readme",
   "dependencies": {
+    "peerjs": "^1.5.4",
     "three": "^0.170.0"
   },
   "devDependencies": {

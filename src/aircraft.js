@@ -160,6 +160,9 @@ export class Aircraft {
   }
   damage(amount, source) {
     if (this.dead) return;
+    const net = this.game.net;
+    if (this.netPuppet) { if (source === 'player' && net && !net.mute) net.send({ t: 'hit', k: 'v', id: this.netId, a: amount }); return; }
+    if (this.remoteDriven) { if (source !== undefined && net) net.send({ t: 'vdmg', id: net.idOf(this), a: amount }); return; }
     this.health -= amount;
     if (source === 'player') this.lastAttacker = 'player';
     if (this.health <= 0) { this.health = 0; this.burnTimer = this.grounded ? 3 : 0.01; }

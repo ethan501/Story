@@ -25,6 +25,19 @@ The built bundle (`dist/game.js`) is committed, so the folder also works as-is o
 
   `npm run www` alone copies the playable web build into `www/` for any static host.
 
+## Play with a friend (co-op)
+
+1. One player taps **Play with a Friend → Host new game** (or **Host my saved game**). A five-letter room code appears; you can also host mid-game from the pause menu with **Invite a Friend**.
+2. The other player taps **Play with a Friend**, types the code and taps **Join**. They spawn next to the host.
+
+How it works:
+
+- The host's device runs the city (traffic, people, police, missions) and streams it to the guest; each player drives their own character and car, so controls feel instant on both phones. It is peer-to-peer over WebRTC using the free [PeerJS](https://peerjs.com/) matchmaking and relay servers, so there is no game server to run. Both players need an internet connection.
+- **Jobs:** both players have to stand in the job circle to start one. Either player can complete objectives (steal the car, reach the drop, stop the target), story dialogue and objectives show on both screens, and both get the reward. The Street Race counts the host's car; the guest can ride along.
+- **Shared rides:** press **F** / **ENTER** next to your partner's car to ride shotgun and shoot out the window (**SHOOT** on touch). In the Hornet chopper or the Vortex jet, the passenger is the **gunner**: machine guns on **LMB** / **GUNS**, homing missiles on **RMB** / **MSL**, while the other player flies.
+- **Map:** your partner is the pulsing green circle on the minimap and the full map. Scroll (or pinch) on the full map to zoom and drag to pan; **+ / -** (or tapping the minimap) zooms the minimap.
+- The wanted level is shared, and cops go after whichever of you is closer. The game keeps running for both when someone opens the pause menu. Only the host's progress is saved.
+
 ## Controls
 
 | Action | Keyboard / mouse | Touch |
@@ -41,7 +54,8 @@ The built bundle (`dist/game.js`) is committed, so the folder also works as-is o
 | Reload (on foot) / radio station (in car) | R | RADIO |
 | Horn / police siren | H / G | |
 | Start taxi fares (in a taxi) | T | JOB |
-| Map (click to set a waypoint) | M | MAP |
+| Map (click to set a waypoint, scroll to zoom, drag to pan) | M | MAP (pinch to zoom) |
+| Minimap zoom | + / - | tap the minimap |
 | Pause | Esc or P | II |
 | **Planes:** throttle up / down | Shift / Space | THR+ / THR− |
 | **Planes:** pitch / roll | S pull up, W nose down / A, D | joystick |
@@ -66,7 +80,7 @@ If mouse capture is blocked (for example inside an embedded frame), hold any mou
   - **Solano International**: an airport island reached by a causeway off the freeway, with a terminal, hangars, a control tower, a lit runway and aircraft to steal.
   - A full day/night cycle, rain, lit windows, neon and street-light pools.
 - **Flying.** A Skylark prop plane, a Vortex jet, an Albatross cargo plane and a Hornet helicopter wait at the airport. Taking one brings airport security after you. The Vortex and the Hornet carry machine guns and homing missiles, with a gunsight and a lock-on box in the HUD.
-- **Driving.** Ten vehicle types, from the Pico compact to the Hauler truck and the Strongbox armored van, with arcade handling, handbrake drifts, crash damage, smoke, fire and explosions. Six stunt ramps pay unique stunt bonuses.
+- **Driving.** Ten vehicle types, from the Pico compact to the Hauler truck and the Strongbox armored van, with arcade handling, handbrake drifts, crash damage, smoke, fire and explosions. Six stunt ramps pay unique stunt bonuses. The car you're driving takes less than half the damage other cars do.
 - **A living street.** Lane-following traffic that stops at red lights and honks when blocked, pedestrians who walk the sidewalks, cross streets, dive out of your way and flee gunfire. Most people avoid trouble: bump into them and they step aside or tell you off, ram their car and they floor it. A rare hothead fights back on foot, or turns road-rage and chases you down to ram you, and gets out to fight if you stop. You can shoot drivers through their windows; their car rolls on with nobody at the wheel.
 - **Witnesses.** If no cop sees a crime, the nearest bystander with a clear view runs a few steps, pulls out a phone and calls it in (a red phone icon floats over them). Stop the call in time, or point a gun at them and they hang up, and no stars.
 - **Wanted system.** Five stars. Cops witness crimes, chase you through the street grid, box you in, get out and shoot or arrest you. SWAT trucks show up at four stars, and so does a helicopter with a searchlight that you can shoot down. Break line of sight long enough and the stars fade. A respray shop clears your record for $250.
@@ -104,6 +118,7 @@ src/hud.js         HUD, minimap with GPS route, full map, shop menu
 src/lights.js      traffic signals
 src/camera.js      third-person camera
 src/input.js       keyboard, mouse and touch input, haptics, fullscreen
+src/net.js         co-op: PeerJS transport, host world streaming, guest mirroring, partner avatar
 src/character.js   people: procedural animation, skinned-model path and outfits
 src/models.js      model loader, recolouring and the bone rig adapter
 src/guns.js        weapon models held in the hand

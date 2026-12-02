@@ -78,13 +78,13 @@ export class Projectiles {
     if (opts.scale) m.scale.setScalar(opts.scale);
     this.game.scene.add(m);
     const sp = opts.speed || 70;
-    this.list.push({ kind: 'rocket', m, x, y, z, vx: dx * sp, vy: dy * sp, vz: dz * sp, life: opts.life || 5, owner, target: opts.target || null, ignore: opts.ignore || null });
+    this.list.push({ kind: 'rocket', m, x, y, z, vx: dx * sp, vy: dy * sp, vz: dz * sp, life: opts.life || 5, owner, target: opts.target || null, ignore: opts.ignore || null, visual: !!opts.visual });
   }
-  grenade(x, y, z, vx, vy, vz, owner) {
+  grenade(x, y, z, vx, vy, vz, owner, visual = false) {
     const m = new THREE.Mesh(this.nadeGeo, this.nadeMat);
     m.position.set(x, y, z);
     this.game.scene.add(m);
-    this.list.push({ kind: 'grenade', m, x, y, z, vx, vy, vz, life: 2.6, owner });
+    this.list.push({ kind: 'grenade', m, x, y, z, vx, vy, vz, life: 2.6, owner, visual });
   }
   update(dt) {
     const g = this.game, world = g.world;
@@ -131,7 +131,7 @@ export class Projectiles {
       if (boom) {
         g.scene.remove(p.m);
         this.list.splice(i, 1);
-        g.explosion(p.x, p.y, p.z, 7, 260, p.owner);
+        if (!p.visual) g.explosion(p.x, p.y, p.z, 7, 260, p.owner); // mirrored ones: the owner's blast arrives over the network
       }
     }
   }

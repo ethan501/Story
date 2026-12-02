@@ -205,13 +205,13 @@ export class NPC {
     this.vy = 3 + speed * 0.25;
     this.knocked = 1.6;
     this.game.audio && this.game.audio.thud(this);
-    if (v.driver === 'player') {
+    if (v.driver === 'player' || v.remoteDriven) {
       this.lastAttacker = 'player';
       if (this.kind === 'civ') this.game.police.crime('runover', this.x, this.z);
       if (this.kind === 'cop' || this.kind === 'swat') this.game.police.crime('hurtcop', this.x, this.z);
     }
     this.health -= dmg;
-    if (this.health <= 0) this.die(v.driver === 'player' ? 'player' : null, 'car');
+    if (this.health <= 0) this.die(v.driver === 'player' || v.remoteDriven ? 'player' : null, 'car');
     else if (this.kind === 'civ') this.startFlee(this.x - nx, this.z - nz, 10);
   }
 
@@ -293,8 +293,10 @@ export class NPC {
     }
 
     // police behaviour
-    if ((this.kind === 'cop' || this.kind === 'swat') && g.police.level > 0 && !player.dead) {
-      this.state = 'attack'; this.target = player;
+    if ((this.kind === 'cop' || this.kind === 'swat') && g.police.level > 0 && !g.allPlayersDead()) {
+      // go after whichever player is closest
+      if (this.state !== 'attack' || !this.target || this.target.dead || (this.retargetT = (this.retargetT || 0) - dt) <= 0) { this.retargetT = 2; this.target = g.nearestPlayer(this.x, this.z); }
+      this.state = 'attack';
     } else if ((this.kind === 'cop' || this.kind === 'swat') && this.state === 'attack') {
       this.state = 'wander'; this.initPath();
     }
@@ -417,6 +419,7 @@ export class NPC {
     const gh = world.groundHeight(this.x, this.z, this.y);
     this.y = gh < WATER_Y ? WATER_Y - 0.9 : gh;
     this.m.setWeapon(this.weapon);
+    this.lastAim = aim;
     if (this.surrender > 0) this.surrender -= dt;
     animateHuman(this.m, dt, this.speed, { phone: this.state === 'phone' && this.call && this.call.dialing, aim, gun: !!this.weapon && (aim || this.m.skinned), punch: this.punchAnim, handsUp: this.surrender > 0, twoHanded: !!(this.weapon && WEAPONS[this.weapon] && WEAPONS[this.weapon].twoHanded) });
     this.syncModel();
@@ -440,7 +443,7 @@ export class NPC {
     g.effects.flash(ox, oy, oz);
     g.audio && g.audio.gunshot(this.weapon, this);
     if (hit) {
-      if (t.vehicle) { t.vehicle.damage(w.damage * 0.8); if (Math.random() < 0.25) t.damage(w.damage * 0.3, this); }
+      if (t.vehicle) { t.vehicle.damage(w.damage * 0.8, 'npc'); if (Math.random() < 0.25) t.damage(w.damage * 0.3, this); }
       else t.damage(w.damage * 0.35, this);
     } else g.effects.impact(ex, ey, ez);
   }
@@ -499,13 +502,15 @@ export class NPCManager {
   }
 
   update(dt) {
-    const g = this.game, p = g.player;
-    const px = p.vehicle ? p.vehicle.x : p.x, pz = p.vehicle ? p.vehicle.z : p.z;
-    // spawn civilians near the player
+    const g = this.game;
+    const focus = g.focusPoints();
+    const { x: px, z: pz } = focus[Math.floor(Math.random() * focus.length)];
+    const maxCiv = this.maxCiv * (focus.length > 1 ? 1.5 : 1);
+    // spawn civilians near a player
     this.spawnT -= dt;
     let civs = 0;
     for (const n of this.list) if (n.kind === 'civ' && !n.vehicle) civs++;
-    if (this.spawnT <= 0 && civs < this.maxCiv) {
+    if (this.spawnT <= 0 && civs < maxCiv) {
       this.spawnT = 0.15;
       const a = rand(0, Math.PI * 2), r = rand(45, 100);
       const sx = px + Math.cos(a) * r, sz = pz + Math.sin(a) * r;
@@ -532,8 +537,9 @@ export class NPCManager {
     for (let i = this.list.length - 1; i >= 0; i--) {
       const n = this.list[i];
       if (n.removed) { this.list.splice(i, 1); continue; }
-      const dx = n.vehicle ? n.vehicle.x - px : n.x - px, dz = n.vehicle ? n.vehicle.z - pz : n.z - pz;
-      const d2 = dx * dx + dz * dz;
+      const nx = n.vehicle ? n.vehicle.x : n.x, nz = n.vehicle ? n.vehicle.z : n.z;
+      let d2 = Infinity;
+      for (const f of focus) { const dx = nx - f.x, dz = nz - f.z; d2 = Math.min(d2, dx * dx + dz * dz); }
       const far = d2 > 160 * 160;
       if (!n.persistent && ((far && !n.vehicle) || (n.dead && (n.deadT > 40 || d2 > 90 * 90)))) {
         n.remove(); this.list.splice(i, 1); continue;
